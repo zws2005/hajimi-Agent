@@ -95,7 +95,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 
 `Esc` 清空输入，左右键/Home/End 移动光标，上下键浏览命令历史，
 `PageUp`/`PageDown` 或鼠标滚轮滚动内容区，`Ctrl+L` 清空内容区，
-`Ctrl+P` 打开 Provider 选择列表（上下键选择、回车确认、Esc 取消），
+`Ctrl+G` 打开 Provider 选择列表（上下键选择、回车确认、Esc 取消；`Ctrl+P` 亦可），
 `Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
 
 ## 7. Agent 执行流程

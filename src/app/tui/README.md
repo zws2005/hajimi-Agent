@@ -33,7 +33,7 @@ npm start
 - `/history <编号>`：加载指定会话；`/history latest` 加载最近一次。
 - `/provider`：打开 Provider 选择列表，用上下键选择和回车确认。
 - `/provider deepseek`：直接指定 Provider（`auto`/`bailian`/`deepseek`/`demo`）。
-- `Ctrl+P`：随时打开 Provider 选择列表。
+- `Ctrl+G`：随时打开 Provider 选择列表（VS Code 终端请用这个）。
 - `/details`：切换输出过程展开/收起。
 - `/details show`：重放最近一次工具调用和抓取过程。
 - `/help`：显示命令。
@@ -46,7 +46,8 @@ npm start
 - 左右键 / Home / End：移动输入光标。
 - 上下键：浏览本次终端运行中的命令历史。
 - `PageUp` / `PageDown` 或鼠标滚轮：滚动内容区查看历史输出。
-- `Ctrl+P`：打开 Provider 选择列表（上下键选择，回车确认，Esc 取消）。
+- `Ctrl+G`：打开 Provider 选择列表（上下键选择，回车确认，Esc 取消）；
+  `Ctrl+P` 在未被 VS Code 等宿主截获的终端中同样有效。
 - `Shift` + 拖动：在启用滚轮上报后选中并复制文本。
 
 重启 TUI 后仍会从 `data/agent-sessions/` 读取会话摘要，不再丢失历史查看入口。

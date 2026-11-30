@@ -22,7 +22,7 @@ const HELP = [
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
-  "Ctrl+P             打开 Provider 选择列表"
+  "Ctrl+G / Ctrl+P     打开 Provider 选择列表"
 ];
 
 const COMMANDS = new Set([
@@ -399,9 +399,9 @@ export class Tui {
       this.providerMenuIndex >= 0
         ? [" ↑/↓ 选择 · Enter 确认 · Esc 取消 "]
         : [
-            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · Ctrl+P 模型 · ${provider} `,
-            ` Enter 发送 · /help · 过程:${details} · Ctrl+P 模型 · ${provider} `,
-            ` Enter 发送 · Ctrl+P 模型 · ${provider} `,
+            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · Ctrl+G 模型 · ${provider} `,
+            ` Enter 发送 · /help · 过程:${details} · Ctrl+G 模型 · ${provider} `,
+            ` Enter 发送 · Ctrl+G 模型 · ${provider} `,
             ` Enter 发送 · 过程:${details} `,
             " Enter "
           ];
@@ -547,6 +547,10 @@ export class Tui {
     if (passthrough) this.keyStream?.write(passthrough);
   };
 
+  private isProviderShortcut(key: readline.Key): boolean {
+    return Boolean(key.ctrl) && (key.name === "g" || key.name === "p");
+  }
+
   private readonly handleKeypress = (
     text: string | undefined,
     key: readline.Key
@@ -567,7 +571,7 @@ export class Tui {
       return;
     }
     if (this.providerMenuIndex >= 0) {
-      if (key.ctrl && key.name === "p") {
+      if (this.isProviderShortcut(key)) {
         this.providerMenuIndex = -1;
         this.render();
         return;
@@ -604,7 +608,7 @@ export class Tui {
       return;
     }
     if (this.busy) return;
-    if (key.ctrl && key.name === "p") {
+    if (this.isProviderShortcut(key)) {
       this.openProviderMenu();
       return;
     }
@@ -731,7 +735,7 @@ export class Tui {
     } else {
       this.print("暂无历史 Agent 会话。");
     }
-    this.print("输入 /provider 或按 Ctrl+P 选择模型；输入 /help 查看命令。");
+    this.print("输入 /provider 或按 Ctrl+G 选择模型；输入 /help 查看命令。");
     this.print(separator());
   }
 
