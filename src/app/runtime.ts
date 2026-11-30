@@ -2,7 +2,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { AgentLoop } from "../core/agent-loop";
 import { createCrawlerTools } from "../core/agent-loop/crawler-tools";
-import { selectProvider } from "../core/llm";
+import { selectProvider, type ChatMessage } from "../core/llm";
 import type { SessionRecord } from "../core/session/types";
 import { WebSearchService, type SearchResponse } from "../core/websearch";
 import { crawlUrl as crawlUrlTask, type UrlCrawlResult } from "../crawler";
@@ -25,6 +25,7 @@ export interface AgentRunSummary {
   sessionPath: string;
   provider: string;
   model: string;
+  messages: ChatMessage[];
 }
 
 export interface SessionSummary {
@@ -140,7 +141,8 @@ export class AppRuntime {
   async runAgent(
     task: string,
     onTrace?: AgentTraceHandler,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    history: readonly ChatMessage[] = []
   ): Promise<AgentRunSummary> {
     const provider = selectProvider();
     const preset = createAppPresetRegistry({
@@ -165,7 +167,8 @@ export class AppRuntime {
       task,
       provider: provider.name,
       model,
-      preset: preset.id
+      preset: preset.id,
+      historyMessages: history.length
     });
 
     try {
@@ -175,6 +178,7 @@ export class AppRuntime {
         systemPrompt: preset.systemPrompt,
         plugins: preset.plugins,
         maxSteps: 10,
+        history,
         onEvent: (event: SessionRecord) => {
           if (event.type === "tool/call") {
             onTrace?.(`● ${event.call.name} ${JSON.stringify(event.call.arguments)}`);
@@ -197,7 +201,8 @@ export class AppRuntime {
         steps: result.steps,
         sessionPath: result.logPath,
         provider: provider.name,
-        model
+        model,
+        messages: result.messages.filter((message) => message.role !== "system")
       };
     } catch (error) {
       await this.trace.record("agent/error", {

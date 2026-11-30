@@ -1,6 +1,7 @@
 import readline from "node:readline";
 import { sanitizeTerminalText } from "../../normalize";
 import type { AppRuntime, SessionSummary } from "../runtime";
+import type { ChatMessage } from "../../core/llm";
 
 const HELP = [
   "/help              显示帮助",
@@ -15,13 +16,14 @@ const HELP = [
   "/search <关键词>   调用 web_search",
   "/trace             查看最新 trace 最近 20 行",
   "/session           显示当前或最近一次 Agent 会话路径",
+  "/new               开始新对话，清空上下文",
   "/clear             清空当前终端屏幕，历史日志不会删除",
   "/quit              退出"
 ];
 
 const COMMANDS = new Set([
   "/help", "/crawl", "/web-fetch", "/sites", "/history", "/details", "/search",
-  "/trace", "/session", "/clear", "/quit"
+  "/trace", "/session", "/new", "/clear", "/quit"
 ]);
 
 const ANSI = {
@@ -96,6 +98,7 @@ export class Tui {
   private lastProcess: string[] = [];
   private providerLabel = "provider: auto";
   private sessionPath = "";
+  private conversation: ChatMessage[] = [];
   private inputChars: string[] = [];
   private cursorIndex = 0;
   private commandHistory: string[] = [];
@@ -572,6 +575,12 @@ export class Tui {
       this.prompt();
       return;
     }
+    if (command === "/new") {
+      this.conversation = [];
+      this.print("已清空对话上下文，下一条任务将作为新对话开始。");
+      this.prompt();
+      return;
+    }
     if (command === "/trace") {
       await this.printTrace();
       this.prompt();
@@ -794,8 +803,10 @@ export class Tui {
         (trace) => {
           this.recordProcess(trace);
         },
-        this.operationAbort?.signal
+        this.operationAbort?.signal,
+        this.conversation
       );
+      this.conversation = result.messages;
       this.providerLabel = `${result.provider}/${result.model}`;
       this.sessionPath = result.sessionPath;
       this.printProcessSummary();
@@ -803,7 +814,7 @@ export class Tui {
       this.printBlock(result.output);
       this.print("");
       this.print(
-        `本轮完成 · ${result.steps} steps · ${result.provider}/${result.model}`
+        `本轮完成 · ${result.steps} steps · 上下文 ${this.conversation.length} 条消息 · ${result.provider}/${result.model}`
       );
       this.print(`会话: ${result.sessionPath}`);
     } catch (error) {

@@ -15,6 +15,7 @@ export interface AgentLoopOptions {
   sessionDirectory?: string;
   onEvent?: (record: SessionRecord) => void;
   plugins?: readonly AgentPlugin[];
+  history?: readonly ChatMessage[];
 }
 
 export interface AgentRunResult {
@@ -22,6 +23,7 @@ export interface AgentRunResult {
   steps: number;
   session: SessionLog;
   logPath: string;
+  messages: ChatMessage[];
 }
 
 const DEFAULT_SYSTEM_PROMPT = `你是一个网页爬虫 Agent。
@@ -41,6 +43,7 @@ export class AgentLoop {
   private readonly sessionDirectory?: string;
   private readonly onEvent?: (record: SessionRecord) => void;
   private readonly plugins: readonly AgentPlugin[];
+  private readonly history: readonly ChatMessage[];
 
   constructor(options: AgentLoopOptions) {
     this.provider = options.provider;
@@ -50,6 +53,7 @@ export class AgentLoop {
     this.sessionDirectory = options.sessionDirectory;
     this.onEvent = options.onEvent;
     this.plugins = options.plugins ?? [];
+    this.history = options.history ?? [];
   }
 
   async run(
@@ -59,13 +63,15 @@ export class AgentLoop {
     const turnId = randomUUID();
     const session = new SessionLog({ cwd: process.cwd(), onEvent: this.onEvent });
     const plugins = new PluginRegistry(session, this.tools);
+    const userMessage: ChatMessage = { role: "user", content: input };
     const messages: ChatMessage[] = [
       { role: "system", content: this.systemPrompt },
-      { role: "user", content: input }
+      ...this.history.filter((message) => message.role !== "system"),
+      userMessage
     ];
 
     session.append({ type: "turn/start", turnId, input });
-    session.append({ type: "user/message", message: messages[1]! });
+    session.append({ type: "user/message", message: userMessage });
 
     let persisted = false;
     try {
@@ -93,7 +99,7 @@ export class AgentLoop {
           await plugins.emit("after-turn", { output: response.content, steps: step });
           const logPath = await session.persist(this.sessionDirectory);
           persisted = true;
-          return { output: response.content, steps: step, session, logPath };
+          return { output: response.content, steps: step, session, logPath, messages };
         }
 
         for (const call of response.toolCalls) {

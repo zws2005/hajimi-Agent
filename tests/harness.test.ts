@@ -65,6 +65,49 @@ test("agent loop runs model -> tool -> model and persists a session", async () =
 });
 
 
+test("agent loop carries prior conversation into follow-up runs", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-history-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    const provider: LlmProvider = {
+      name: "history",
+      async complete(request) {
+        requests.push({ ...request, messages: [...request.messages] });
+        return { content: `answer ${requests.length}`, toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry();
+
+    const first = await new AgentLoop({
+      provider,
+      tools,
+      sessionDirectory: directory
+    }).run("first question");
+    assert.deepEqual(
+      first.messages.map((message) => message.role),
+      ["system", "user", "assistant"]
+    );
+
+    const second = await new AgentLoop({
+      provider,
+      tools,
+      sessionDirectory: directory,
+      history: first.messages
+    }).run("second question");
+    assert.deepEqual(
+      second.messages.map((message) => message.role),
+      ["system", "user", "assistant", "user", "assistant"]
+    );
+    assert.deepEqual(
+      requests[1]?.messages.slice(1).map((message) => message.content),
+      ["first question", "answer 1", "second question"]
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
 test("persists the session when an agent run fails", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fail-test-"));
   try {
