@@ -33,9 +33,55 @@ const COMMANDS = new Set([
 const ANSI = {
   reset: "\x1b[0m",
   cyan: "\x1b[36m",
+  green: "\x1b[32m",
+  red: "\x1b[31m",
+  yellow: "\x1b[33m",
+  bold: "\x1b[1m",
   reverse: "\x1b[7m",
   dim: "\x1b[2m"
 };
+
+// Private-use markers carry emphasis through the sanitized text buffer and are
+// turned into ANSI codes only at render time; they count as zero width.
+const STYLE = {
+  accent: "\u{E001}",
+  success: "\u{E002}",
+  warning: "\u{E003}",
+  error: "\u{E004}",
+  bold: "\u{E005}",
+  dim: "\u{E006}",
+  reset: "\u{E00F}"
+} as const;
+
+const STYLE_CHARS = new Set<string>(Object.values(STYLE));
+const STYLE_ANSI: Record<string, string> = {
+  [STYLE.accent]: `${ANSI.bold}${ANSI.cyan}`,
+  [STYLE.success]: `${ANSI.bold}${ANSI.green}`,
+  [STYLE.warning]: `${ANSI.bold}${ANSI.yellow}`,
+  [STYLE.error]: `${ANSI.bold}${ANSI.red}`,
+  [STYLE.bold]: ANSI.bold,
+  [STYLE.dim]: ANSI.dim,
+  [STYLE.reset]: ANSI.reset
+};
+
+function styled(text: string, ...styles: string[]): string {
+  return `${styles.join("")}${text}${STYLE.reset}`;
+}
+
+function renderStyles(value: string): string {
+  let result = "";
+  let hasStyle = false;
+  for (const character of value) {
+    const code = STYLE_ANSI[character];
+    if (code === undefined) {
+      result += character;
+    } else {
+      result += code;
+      hasStyle = true;
+    }
+  }
+  return hasStyle ? `${result}${ANSI.reset}` : result;
+}
 
 const MAX_LOGICAL_LINES = 20_000;
 const MAX_WRAPPED_LINES = 40_000;
@@ -72,6 +118,7 @@ function characterWidth(codePoint: number): number {
     (codePoint >= 0x20d0 && codePoint <= 0x20ff) ||
     (codePoint >= 0xfe00 && codePoint <= 0xfe0f) ||
     (codePoint >= 0xfe20 && codePoint <= 0xfe2f) ||
+    (codePoint >= 0xe000 && codePoint <= 0xe00f) ||
     (codePoint >= 0xe0100 && codePoint <= 0xe01ef)
   ) {
     return 0;
@@ -129,7 +176,12 @@ function wrapLine(value: string, width: number): string[] {
       current = "";
       currentWidth = 0;
     }
-    if (next === 0 && currentWidth === 0 && rows.length > 0) {
+    if (
+      next === 0 &&
+      currentWidth === 0 &&
+      rows.length > 0 &&
+      !STYLE_CHARS.has(character)
+    ) {
       rows[rows.length - 1] += character;
       continue;
     }
@@ -282,7 +334,7 @@ export class Tui {
     const screen = [
       this.headerLine(columns),
       `${ANSI.dim}${"─".repeat(columns)}${ANSI.reset}`,
-      ...body.map((row) => truncateToWidth(row, columns)),
+      ...body.map((row) => renderStyles(truncateToWidth(row, columns))),
       this.statusLine(columns),
       this.inputTop(columns),
       line.text,
@@ -779,7 +831,7 @@ export class Tui {
     this.operationStartedAt = Date.now();
     this.operationLabel = label;
     this.print("");
-    this.print(`[任务] ${label}`);
+    this.print(styled(`[任务] ${label}`, STYLE.accent));
     this.progressTimer = setInterval(() => this.render(), 1000);
   }
 
@@ -804,10 +856,13 @@ export class Tui {
     error: unknown
   ): void {
     if (this.operationCancelled()) {
-      this.print(cancelled);
+      this.print(styled(cancelled, STYLE.warning));
     } else {
       this.print(
-        `${failurePrefix}: ${error instanceof Error ? error.message : String(error)}`
+        styled(
+          `${failurePrefix}: ${error instanceof Error ? error.message : String(error)}`,
+          STYLE.error
+        )
       );
     }
   }
@@ -856,7 +911,7 @@ export class Tui {
     const [command, ...rest] = commandLine.split(/\s+/);
     const argument = rest.join(" ").trim();
     if (!COMMANDS.has(command!)) {
-      this.print(`未知命令: ${command}`);
+      this.print(styled(`未知命令: ${command}`, STYLE.warning));
       this.print(HELP.join("\n"));
       this.prompt();
       return;
@@ -990,7 +1045,7 @@ export class Tui {
       return;
     }
     if (!this.providerNames.includes(name)) {
-      this.print(`未知 Provider: ${argument}`);
+      this.print(styled(`未知 Provider: ${argument}`, STYLE.warning));
       this.print("可选: auto、bailian、deepseek、demo");
       return;
     }
@@ -1016,7 +1071,12 @@ export class Tui {
       this.providerOverride = "";
       this.providerLabel = "provider: auto";
       this.updateReadyLine();
-      this.print("已恢复自动选择：优先百炼，其次 DeepSeek，最后 demo。");
+      this.print(
+        styled(
+          "已恢复自动选择：优先百炼，其次 DeepSeek，最后 demo。",
+          STYLE.success
+        )
+      );
       return;
     }
     const missing =
@@ -1028,9 +1088,14 @@ export class Tui {
     this.providerOverride = name;
     this.providerLabel = `provider: ${name}`;
     this.updateReadyLine();
-    this.print(`已切换 Provider: ${name}，下一条自然语言任务生效。`);
+    this.print(styled(`已切换 Provider: ${name}，下一条自然语言任务生效。`, STYLE.success));
     if (missing) {
-      this.print(`提示: 未检测到 ${missing}，运行任务时会失败，可用 /provider auto 恢复自动选择。`);
+      this.print(
+        styled(
+          `提示: 未检测到 ${missing}，运行任务时会失败，可用 /provider auto 恢复自动选择。`,
+          STYLE.warning
+        )
+      );
     }
   }
 
@@ -1124,12 +1189,12 @@ export class Tui {
       this.print("");
       this.print(`来源: ${result.sourceName} (${result.kind})`);
       if (result.title) this.print(`标题: ${result.title}`);
-      this.print(`记录数: ${result.rowCount}`);
-      this.print(`输出: ${result.outputPath}`);
+      this.print(styled(`记录数: ${result.rowCount}`, STYLE.bold));
+      this.print(styled(`输出: ${result.outputPath}`, STYLE.accent));
       if (result.preview) {
         this.print(`预览: ${result.preview}`);
       }
-      this.print("抓取完成");
+      this.print(styled("抓取完成", STYLE.success));
     } catch (error) {
       this.printOperationError("抓取已取消", "抓取失败", error);
     } finally {
@@ -1149,7 +1214,7 @@ export class Tui {
       );
       this.printProcessSummary();
       this.print("");
-      this.print(`URL: ${result.finalUrl}`);
+      this.print(styled(`URL: ${result.finalUrl}`, STYLE.bold));
       this.print(`状态: ${result.status}`);
       this.print(`类型: ${result.contentType || "unknown"}`);
       if (result.title) this.print(`标题: ${result.title}`);
@@ -1159,7 +1224,7 @@ export class Tui {
         `长度: ${result.contentLength}${result.truncated ? "（已截断）" : ""}`
       );
       this.print("");
-      this.print("正文:");
+      this.print(styled("正文:", STYLE.accent));
       this.printBlock(result.content || "(无正文)");
     } catch (error) {
       this.printOperationError("web-fetch 已取消", "web-fetch 失败", error);
@@ -1187,10 +1252,14 @@ export class Tui {
       this.sessionPath = result.sessionPath;
       this.printProcessSummary();
       this.print("");
+      this.print(styled("● Agent 回复", STYLE.success));
       this.printBlock(result.output);
       this.print("");
       this.print(
-        `本轮完成 · ${result.steps} steps · 上下文 ${this.conversation.length} 条消息 · ${result.provider}/${result.model}`
+        styled(
+          `本轮完成 · ${result.steps} steps · 上下文 ${this.conversation.length} 条消息 · ${result.provider}/${result.model}`,
+          STYLE.dim
+        )
       );
       this.print(`会话: ${result.sessionPath}`);
     } catch (error) {
@@ -1212,14 +1281,16 @@ export class Tui {
       for (const row of trace.slice(0, 3)) this.recordProcess(row);
       this.printProcessSummary();
       this.print("");
-      this.print(`[${response.provider}] ${response.query}`);
+      this.print(styled(`[${response.provider}] ${response.query}`, STYLE.accent));
       if (response.answer) this.print(`回答: ${response.answer}`);
       response.results.forEach((result, index) => {
-        this.print(`${index + 1}. ${result.title}`);
+        this.print(`${index + 1}. ${styled(result.title, STYLE.bold)}`);
         this.print(`   ${result.url}`);
         if (result.snippet) this.print(`   ${result.snippet}`);
       });
-      this.print(`搜索完成: ${response.results.length} 条结果`);
+      this.print(
+        styled(`搜索完成: ${response.results.length} 条结果`, STYLE.success)
+      );
     } catch (error) {
       this.printOperationError("搜索已取消", "搜索失败", error);
     } finally {
