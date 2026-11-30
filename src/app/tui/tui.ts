@@ -13,6 +13,7 @@ const HELP = [
   "/sites             查看内置内容适配器",
   "/history           查看最近 Agent 会话",
   "/history <编号>    加载指定历史会话，latest 为最近一次",
+  "/provider [名称]   查看或切换 LLM Provider（auto/bailian/deepseek/demo）",
   "/details [on|off|show] 展开、收起或重放输出过程",
   "/search <关键词>   调用 web_search",
   "/trace             查看最新 trace 最近 20 行",
@@ -24,7 +25,7 @@ const HELP = [
 ];
 
 const COMMANDS = new Set([
-  "/help", "/crawl", "/web-fetch", "/sites", "/history", "/details", "/search",
+  "/help", "/crawl", "/web-fetch", "/sites", "/history", "/provider", "/details", "/search",
   "/trace", "/session", "/new", "/clear", "/quit"
 ]);
 
@@ -144,6 +145,7 @@ export class Tui {
   private detailsExpanded = true;
   private lastProcess: string[] = [];
   private providerLabel = "provider: auto";
+  private providerOverride = "";
   private sessionPath = "";
   private conversation: ChatMessage[] = [];
   private inputChars: string[] = [];
@@ -752,6 +754,11 @@ export class Tui {
       this.prompt();
       return;
     }
+    if (command === "/provider") {
+      this.changeProvider(argument);
+      this.prompt();
+      return;
+    }
     if (command === "/session") {
       this.print(this.sessionPath || "尚未运行或加载 Agent 会话");
       this.prompt();
@@ -844,6 +851,48 @@ export class Tui {
     this.print(
       `[过程] ${this.detailsExpanded ? "已展开，后续工具步骤会显示" : "已收起，后续只显示结果"}`
     );
+  }
+
+  private changeProvider(argument: string): void {
+    const name = argument.toLowerCase();
+    if (!name) {
+      this.print(`当前 Provider: ${this.providerSummary()}`);
+      this.print("可选: auto（按 Key 自动）、bailian、deepseek、demo");
+      const configured = [
+        ...(this.hasBailianKey() ? ["bailian"] : []),
+        ...(process.env.DEEPSEEK_API_KEY ? ["deepseek"] : [])
+      ];
+      this.print(`已配置 Key: ${configured.length > 0 ? configured.join("、") : "无，仅 demo 可用"}`);
+      this.print("用法: /provider <auto|bailian|deepseek|demo>");
+      return;
+    }
+    if (!["auto", "bailian", "deepseek", "demo"].includes(name)) {
+      this.print(`未知 Provider: ${argument}`);
+      this.print("可选: auto、bailian、deepseek、demo");
+      return;
+    }
+    if (name === "auto") {
+      this.providerOverride = "";
+      this.providerLabel = "provider: auto";
+      this.print("已恢复自动选择：优先百炼，其次 DeepSeek，最后 demo。");
+      return;
+    }
+    const missing =
+      name === "bailian" && !this.hasBailianKey()
+        ? "DASHSCOPE_API_KEY / BAILIAN_API_KEY"
+        : name === "deepseek" && !process.env.DEEPSEEK_API_KEY
+          ? "DEEPSEEK_API_KEY"
+          : "";
+    this.providerOverride = name;
+    this.providerLabel = `provider: ${name}`;
+    this.print(`已切换 Provider: ${name}，下一条自然语言任务生效。`);
+    if (missing) {
+      this.print(`提示: 未检测到 ${missing}，运行任务时会失败，可用 /provider auto 恢复自动选择。`);
+    }
+  }
+
+  private hasBailianKey(): boolean {
+    return Boolean(process.env.DASHSCOPE_API_KEY ?? process.env.BAILIAN_API_KEY);
   }
 
   private printSites(): void {
@@ -986,7 +1035,8 @@ export class Tui {
           this.recordProcess(trace);
         },
         this.operationAbort?.signal,
-        this.conversation
+        this.conversation,
+        this.providerOverride ? { provider: this.providerOverride } : {}
       );
       this.conversation = result.messages;
       this.providerLabel = `${result.provider}/${result.model}`;

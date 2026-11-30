@@ -2,7 +2,11 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { AgentLoop } from "../core/agent-loop";
 import { createCrawlerTools } from "../core/agent-loop/crawler-tools";
-import { selectProvider, type ChatMessage } from "../core/llm";
+import {
+  selectProvider,
+  type ChatMessage,
+  type SelectProviderOptions
+} from "../core/llm";
 import type { SessionRecord } from "../core/session/types";
 import { WebSearchService, type SearchResponse } from "../core/websearch";
 import { crawlUrl as crawlUrlTask, type UrlCrawlResult } from "../crawler";
@@ -142,9 +146,10 @@ export class AppRuntime {
     task: string,
     onTrace?: AgentTraceHandler,
     signal?: AbortSignal,
-    history: readonly ChatMessage[] = []
+    history: readonly ChatMessage[] = [],
+    providerOptions: SelectProviderOptions = {}
   ): Promise<AgentRunSummary> {
-    const provider = selectProvider();
+    const provider = selectProvider(providerOptions);
     const preset = createAppPresetRegistry({
       webSearchService: this.webSearch,
       webFetchService: this.webFetchService,
@@ -157,11 +162,12 @@ export class AppRuntime {
     }).get("research");
     const tools = createCrawlerTools();
     const model =
-      provider.name === "bailian"
+      providerOptions.model ??
+      (provider.name === "bailian"
         ? process.env.DASHSCOPE_MODEL ?? process.env.BAILIAN_MODEL ?? "qwen-plus"
         : provider.name === "deepseek"
           ? process.env.DEEPSEEK_MODEL ?? "deepseek-chat"
-          : "demo";
+          : "demo");
 
     await this.trace.record("agent/start", {
       task,

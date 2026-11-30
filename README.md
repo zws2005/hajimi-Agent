@@ -72,6 +72,8 @@ npm start
 /sites             查看内置内容适配器
 /history           查看历史 Agent 会话
 /history 1         加载最近一次会话
+/provider          查看当前 LLM Provider 和已配置的 Key
+/provider deepseek 手动切换 Provider（auto/bailian/deepseek/demo）
 /details           展开或收起输出过程
 /details show      重放最近一次过程
 /search <关键词>   联网搜索
@@ -88,6 +90,8 @@ npm start
 
 TUI 中的自然语言任务会保留对话上下文，可以直接追问上一个任务；
 输入 `/new` 清空上下文开始新对话。取消或失败的任务不会写入上下文。
+TUI 默认按 `.env` 中的 Key 自动选择 Provider；同时配置百炼和 DeepSeek 时
+可用 `/provider deepseek` 手动指定，`/provider auto` 恢复自动选择。
 
 界面进入终端备用屏幕并占满整个窗口：顶部显示标题和模型，中间为可滚动内容区，
 底部固定状态行和三行输入框。输出按终端宽度自动换行，退出时恢复原终端内容。

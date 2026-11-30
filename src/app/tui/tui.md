@@ -85,6 +85,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 | `/sites` | 显示普通网页和评论来源适配器 |
 | `/history` | 列出最近 Agent 会话 |
 | `/history <编号\|latest>` | 加载历史会话 |
+| `/provider [auto\|bailian\|deepseek\|demo]` | 查看或手动切换 LLM Provider |
 | `/details [on\|off\|show]` | 切换过程显示或重放最近一次过程 |
 | `/search <关键词>` | 直接执行 Web Search |
 | `/trace` | 显示最新 trace 文件最近 20 行 |
@@ -113,7 +114,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 用户输入
   → 自然语言：Tui.runAgent()
   → AppRuntime.runAgent()
-  → selectProvider() 读取 .env 或环境变量
+  → selectProvider() 读取 /provider 选择、.env 或环境变量
   → getAppPresetRegistry().get("research")
   → AgentLoop(provider, tools, preset.plugins, preset.systemPrompt)
   → tool/call / tool/result 事件
@@ -154,6 +155,7 @@ closed: boolean
 detailsExpanded: boolean
 lastProcess: string[]
 providerLabel: string
+providerOverride: string  // /provider 手动指定的名称，空为自动
 sessionPath: string
 logicalLines: string[]   // 未换行的输出
 contentLines: string[]   // 按当前宽度换行后的输出

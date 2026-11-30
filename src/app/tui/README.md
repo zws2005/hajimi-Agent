@@ -31,6 +31,8 @@ npm start
 - `/sites`：查看评论和通用网页适配器。
 - `/history`：列出最近 20 个 Agent 会话。
 - `/history <编号>`：加载指定会话；`/history latest` 加载最近一次。
+- `/provider`：查看当前 Provider、可选值和已配置的 Key。
+- `/provider deepseek`：手动切换 Provider（`auto`/`bailian`/`deepseek`/`demo`）。
 - `/details`：切换输出过程展开/收起。
 - `/details show`：重放最近一次工具调用和抓取过程。
 - `/help`：显示命令。
