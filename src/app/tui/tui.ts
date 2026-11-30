@@ -13,7 +13,7 @@ const HELP = [
   "/sites             查看内置内容适配器",
   "/history           查看最近 Agent 会话",
   "/history <编号>    加载指定历史会话，latest 为最近一次",
-  "/provider [名称]   查看或切换 LLM Provider（auto/bailian/deepseek/demo）",
+  "/provider [名称]   打开 Provider 选择列表，或直接指定名称",
   "/details [on|off|show] 展开、收起或重放输出过程",
   "/search <关键词>   调用 web_search",
   "/trace             查看最新 trace 最近 20 行",
@@ -21,7 +21,8 @@ const HELP = [
   "/new               开始新对话，清空上下文",
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
-  "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用"
+  "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
+  "Ctrl+P             打开 Provider 选择列表"
 ];
 
 const COMMANDS = new Set([
@@ -146,6 +147,8 @@ export class Tui {
   private lastProcess: string[] = [];
   private providerLabel = "provider: auto";
   private providerOverride = "";
+  private readonly providerNames: readonly string[] = ["auto", "bailian", "deepseek", "demo"];
+  private providerMenuIndex = -1;
   private sessionPath = "";
   private conversation: ChatMessage[] = [];
   private inputChars: string[] = [];
@@ -255,16 +258,24 @@ export class Tui {
     if (this.wrappedWidth !== columns) this.rewrap(columns);
 
     const contentHeight = this.contentHeight();
-    const maxOffset = Math.max(0, this.contentLines.length - contentHeight);
-    if (this.scrollOffset > maxOffset) this.scrollOffset = maxOffset;
-    const start = Math.max(
-      0,
-      this.contentLines.length - contentHeight - this.scrollOffset
-    );
-    const body = this.contentLines.slice(start, start + contentHeight);
-    while (body.length < contentHeight) body.push("");
+    let body: string[];
+    if (this.providerMenuIndex >= 0) {
+      body = this.providerMenuBody(contentHeight);
+    } else {
+      const maxOffset = Math.max(0, this.contentLines.length - contentHeight);
+      if (this.scrollOffset > maxOffset) this.scrollOffset = maxOffset;
+      const start = Math.max(
+        0,
+        this.contentLines.length - contentHeight - this.scrollOffset
+      );
+      body = this.contentLines.slice(start, start + contentHeight);
+      while (body.length < contentHeight) body.push("");
+    }
 
-    const line = this.inputLine(columns);
+    const line =
+      this.providerMenuIndex >= 0
+        ? this.menuInputLine(columns)
+        : this.inputLine(columns);
     const screen = [
       this.headerLine(columns),
       `${ANSI.dim}${"─".repeat(columns)}${ANSI.reset}`,
@@ -280,7 +291,7 @@ export class Tui {
     for (let index = 0; index < limit; index += 1) {
       output += `\x1b[${index + 1};1H\x1b[2K${screen[index]}`;
     }
-    if (!this.busy) {
+    if (!this.busy && this.providerMenuIndex < 0) {
       output += `\x1b[${rows - 1};${Math.min(line.cursorColumn, columns)}H\x1b[?25h`;
     }
     process.stdout.write(output);
@@ -302,7 +313,9 @@ export class Tui {
 
   private statusLine(columns: number): string {
     let text: string;
-    if (this.busy) {
+    if (this.providerMenuIndex >= 0) {
+      text = " 选择 Provider · ↑/↓ 移动 · Enter 确认 · Esc 取消";
+    } else if (this.busy) {
       const seconds = Math.floor((Date.now() - this.operationStartedAt) / 1000);
       text = ` [进行中] ${this.operationLabel} · ${seconds}s · Ctrl+C 取消`;
     } else if (this.scrollOffset > 0) {
@@ -381,13 +394,18 @@ export class Tui {
     const suffix = "╯";
     const details = this.detailsExpanded ? "展开" : "收起";
     const provider = this.providerSummary();
+    const candidates =
+      this.providerMenuIndex >= 0
+        ? [" ↑/↓ 选择 · Enter 确认 · Esc 取消 "]
+        : [
+            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · Ctrl+P 模型 · ${provider} `,
+            ` Enter 发送 · /help · 过程:${details} · Ctrl+P 模型 · ${provider} `,
+            ` Enter 发送 · Ctrl+P 模型 · ${provider} `,
+            ` Enter 发送 · 过程:${details} `,
+            " Enter "
+          ];
     const info =
-      [
-        ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · ${provider} `,
-        ` Enter 发送 · /help · 过程:${details} · ${provider} `,
-        ` Enter 发送 · 过程:${details} `,
-        " Enter "
-      ].find((candidate) => displayWidth(candidate) + 3 <= columns) ?? " ";
+      candidates.find((candidate) => displayWidth(candidate) + 3 <= columns) ?? " ";
     const fill = Math.max(
       0,
       columns - displayWidth(prefix) - displayWidth(info) - displayWidth(suffix)
@@ -435,6 +453,54 @@ export class Tui {
       text: `${ANSI.cyan}${prefix}${ANSI.reset}${content}${padding}${ANSI.cyan}${suffix}${ANSI.reset}`,
       cursorColumn
     };
+  }
+
+  private menuInputLine(columns: number): {
+    text: string;
+    cursorColumn: number;
+  } {
+    const prefix = "│ › ";
+    const suffix = " │";
+    const available = Math.max(
+      4,
+      columns - displayWidth(prefix) - displayWidth(suffix)
+    );
+    const hint = truncateToWidth("↑/↓ 选择，Enter 确认，Esc 取消", available);
+    const padding = " ".repeat(
+      Math.max(0, available - displayWidth(hint))
+    );
+    return {
+      text: `${ANSI.cyan}${prefix}${ANSI.reset}${ANSI.dim}${hint}${ANSI.reset}${padding}${ANSI.cyan}${suffix}${ANSI.reset}`,
+      cursorColumn: 0
+    };
+  }
+
+  private providerMenuBody(height: number): string[] {
+    const current = this.providerOverride || "auto";
+    const descriptions: Record<string, string> = {
+      auto: "按 .env 中的 Key 自动选择",
+      bailian: this.hasBailianKey()
+        ? "阿里云百炼 · 已配置 Key"
+        : "阿里云百炼 · 未配置 Key",
+      deepseek: process.env.DEEPSEEK_API_KEY
+        ? "DeepSeek · 已配置 Key"
+        : "DeepSeek · 未配置 Key",
+      demo: "离线演示 · 无需 Key"
+    };
+    const block = ["", "  选择 LLM Provider", ""];
+    for (const [index, name] of this.providerNames.entries()) {
+      const marker = index === this.providerMenuIndex ? ">" : " ";
+      const active = name === current ? "  ← 当前" : "";
+      block.push(
+        `  ${marker} ${name.padEnd(9)} ${descriptions[name] ?? ""}${active}`
+      );
+    }
+    block.push("", "  ↑/↓ 选择 · Enter 确认 · Esc 取消");
+    const top = Math.max(0, Math.floor((height - block.length) / 2));
+    const rows = Array.from({ length: top }, () => "");
+    rows.push(...block);
+    while (rows.length < height) rows.push("");
+    return rows.slice(0, height);
   }
 
   private showInput(): void {
@@ -499,6 +565,35 @@ export class Tui {
       this.quit();
       return;
     }
+    if (this.providerMenuIndex >= 0) {
+      if (key.ctrl && key.name === "p") {
+        this.providerMenuIndex = -1;
+        this.render();
+        return;
+      }
+      if (key.name === "up") {
+        this.providerMenuIndex =
+          (this.providerMenuIndex - 1 + this.providerNames.length) %
+          this.providerNames.length;
+        this.render();
+        return;
+      }
+      if (key.name === "down") {
+        this.providerMenuIndex =
+          (this.providerMenuIndex + 1) % this.providerNames.length;
+        this.render();
+        return;
+      }
+      if (key.name === "return" || key.name === "enter") {
+        this.applyProviderMenu();
+        return;
+      }
+      if (key.name === "escape") {
+        this.providerMenuIndex = -1;
+        this.render();
+      }
+      return;
+    }
     if (key.name === "pageup") {
       this.scrollPage(1);
       return;
@@ -508,6 +603,10 @@ export class Tui {
       return;
     }
     if (this.busy) return;
+    if (key.ctrl && key.name === "p") {
+      this.openProviderMenu();
+      return;
+    }
     if (key.name === "return" || key.name === "enter") {
       void this.submitInput();
       return;
@@ -631,7 +730,7 @@ export class Tui {
     } else {
       this.print("暂无历史 Agent 会话。");
     }
-    this.print("输入 /help 查看命令。");
+    this.print("输入 /provider 或按 Ctrl+P 选择模型；输入 /help 查看命令。");
     this.print(separator());
   }
 
@@ -856,21 +955,32 @@ export class Tui {
   private changeProvider(argument: string): void {
     const name = argument.toLowerCase();
     if (!name) {
-      this.print(`当前 Provider: ${this.providerSummary()}`);
-      this.print("可选: auto（按 Key 自动）、bailian、deepseek、demo");
-      const configured = [
-        ...(this.hasBailianKey() ? ["bailian"] : []),
-        ...(process.env.DEEPSEEK_API_KEY ? ["deepseek"] : [])
-      ];
-      this.print(`已配置 Key: ${configured.length > 0 ? configured.join("、") : "无，仅 demo 可用"}`);
-      this.print("用法: /provider <auto|bailian|deepseek|demo>");
+      this.openProviderMenu();
       return;
     }
-    if (!["auto", "bailian", "deepseek", "demo"].includes(name)) {
+    if (!this.providerNames.includes(name)) {
       this.print(`未知 Provider: ${argument}`);
       this.print("可选: auto、bailian、deepseek、demo");
       return;
     }
+    this.setProvider(name);
+  }
+
+  private openProviderMenu(): void {
+    const current = this.providerOverride || "auto";
+    const index = this.providerNames.indexOf(current);
+    this.providerMenuIndex = index >= 0 ? index : 0;
+    this.render();
+  }
+
+  private applyProviderMenu(): void {
+    const name = this.providerNames[this.providerMenuIndex] ?? "auto";
+    this.providerMenuIndex = -1;
+    this.setProvider(name);
+    this.render();
+  }
+
+  private setProvider(name: string): void {
     if (name === "auto") {
       this.providerOverride = "";
       this.providerLabel = "provider: auto";

@@ -85,7 +85,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 | `/sites` | 显示普通网页和评论来源适配器 |
 | `/history` | 列出最近 Agent 会话 |
 | `/history <编号\|latest>` | 加载历史会话 |
-| `/provider [auto\|bailian\|deepseek\|demo]` | 查看或手动切换 LLM Provider |
+| `/provider [auto\|bailian\|deepseek\|demo]` | 打开 Provider 选择列表，或直接指定 |
 | `/details [on\|off\|show]` | 切换过程显示或重放最近一次过程 |
 | `/search <关键词>` | 直接执行 Web Search |
 | `/trace` | 显示最新 trace 文件最近 20 行 |
@@ -95,6 +95,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 
 `Esc` 清空输入，左右键/Home/End 移动光标，上下键浏览命令历史，
 `PageUp`/`PageDown` 或鼠标滚轮滚动内容区，`Ctrl+L` 清空内容区，
+`Ctrl+P` 打开 Provider 选择列表（上下键选择、回车确认、Esc 取消），
 `Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
 
 ## 7. Agent 执行流程
@@ -156,6 +157,7 @@ detailsExpanded: boolean
 lastProcess: string[]
 providerLabel: string
 providerOverride: string  // /provider 手动指定的名称，空为自动
+providerMenuIndex: number // Provider 选择列表的选中项，-1 为关闭
 sessionPath: string
 logicalLines: string[]   // 未换行的输出
 contentLines: string[]   // 按当前宽度换行后的输出

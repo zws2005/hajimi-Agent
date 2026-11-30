@@ -114,8 +114,9 @@ DASHSCOPE_MODEL=qwen-plus
 3. 存在 `DEEPSEEK_API_KEY` 时选择 `deepseek`
 4. 否则使用 `demo`
 
-TUI 中可随时用 `/provider` 查看当前 Provider 和已配置的 Key，
-用 `/provider deepseek` 手动指定，用 `/provider auto` 恢复自动选择。
+TUI 中按 `Ctrl+P` 或输入 `/provider` 可打开 Provider 选择列表，
+查看各 Provider 的 Key 配置情况并用上下键切换；`/provider deepseek`
+可直接指定，`/provider auto` 恢复自动选择。
 
 ```bash
 npm run agent -- --provider bailian --model qwen-plus "抓取 https://example.com/article"
