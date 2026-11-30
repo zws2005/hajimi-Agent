@@ -174,7 +174,7 @@ export class AppRuntime {
         tools,
         systemPrompt: preset.systemPrompt,
         plugins: preset.plugins,
-        maxSteps: 6,
+        maxSteps: 10,
         onEvent: (event: SessionRecord) => {
           if (event.type === "tool/call") {
             onTrace?.(`● ${event.call.name} ${JSON.stringify(event.call.arguments)}`);

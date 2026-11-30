@@ -71,7 +71,7 @@ async function main(): Promise<void> {
     tools,
     systemPrompt: preset.systemPrompt,
     plugins: preset.plugins,
-    maxSteps: 6,
+    maxSteps: 10,
     onEvent: (event) => {
       if (event.type === "tool/call") {
         console.log(`[agent] tool/call: ${event.call.name} ${JSON.stringify(event.call.arguments)}`);
