@@ -62,13 +62,15 @@ npm start
 
 | 区域 | 内容 |
 | --- | --- |
-| 顶部信息 | 产品名称、模型、最近会话和使用提示 |
-| 会话区 | 普通终端滚动缓冲区中的任务、过程和回复 |
-| 输入区 | 自定义三行闭合框，包含输入、右侧边框和操作帮助 |
+| 顶部标题 | 产品名称、模型和分隔线 |
+| 会话区 | 占满剩余高度的内容区，按终端宽度自动换行，可滚动 |
+| 状态行 | 就绪状态、滚动位置或运行中的任务耗时 |
+| 输入区 | 固定在底部的三行闭合框，包含输入和操作帮助 |
 | 过程区 | 可通过 `/details` 展开或收起的工具调用和抓取进度 |
 
-TUI 不进入备用屏幕，也不自行维护可视窗口。所有输出直接写入普通终端，
-鼠标滚轮、滚动条和终端自带滚动快捷键都能浏览完整历史。
+TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局；
+内容超过会话区高度时，可用 `PageUp`/`PageDown` 或鼠标滚轮滚动。
+退出时关闭鼠标上报并恢复原来的终端内容。
 
 ## 6. 输入与命令
 
@@ -87,10 +89,11 @@ TUI 不进入备用屏幕，也不自行维护可视窗口。所有输出直接�
 | `/search <关键词>` | 直接执行 Web Search |
 | `/trace` | 显示最新 trace 文件最近 20 行 |
 | `/session` | 显示最近一次 Agent Session 路径 |
-| `/clear` | 清空当前屏幕，不删除日志 |
+| `/clear` | 清空内容区，不删除日志 |
 | `/quit` | 退出 |
 
 `Esc` 清空输入，左右键/Home/End 移动光标，上下键浏览命令历史，
+`PageUp`/`PageDown` 或鼠标滚轮滚动内容区，`Ctrl+L` 清空内容区，
 `Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
 
 ## 7. Agent 执行流程
@@ -146,22 +149,24 @@ websearch/error
 
 ```ts
 sessions: SessionSummary[]
-reader?: readline.Interface
 busy: boolean
 closed: boolean
 detailsExpanded: boolean
 lastProcess: string[]
 providerLabel: string
 sessionPath: string
+logicalLines: string[]   // 未换行的输出
+contentLines: string[]   // 按当前宽度换行后的输出
+scrollOffset: number     // 距离底部的行数
 ```
 
 ## 10. 退出与清理
 
 退出时：
 
-- 关闭 readline
+- 关闭输入事件和鼠标滚轮上报
+- 离开备用屏幕，恢复原来的终端内容和光标
 - 恢复普通终端输入
-- 保留终端滚动缓冲区
 
 ## 11. 设计边界
 

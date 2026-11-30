@@ -1,4 +1,5 @@
 import readline from "node:readline";
+import { PassThrough } from "node:stream";
 import { sanitizeTerminalText } from "../../normalize";
 import type { AppRuntime, SessionSummary } from "../runtime";
 import type { ChatMessage } from "../../core/llm";
@@ -17,8 +18,9 @@ const HELP = [
   "/trace             查看最新 trace 最近 20 行",
   "/session           显示当前或最近一次 Agent 会话路径",
   "/new               开始新对话，清空上下文",
-  "/clear             清空当前终端屏幕，历史日志不会删除",
-  "/quit              退出"
+  "/clear             清空当前内容区，历史日志不会删除",
+  "/quit              退出",
+  "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用"
 ];
 
 const COMMANDS = new Set([
@@ -32,6 +34,12 @@ const ANSI = {
   dim: "\x1b[2m"
 };
 
+const MAX_LOGICAL_LINES = 20_000;
+const MAX_WRAPPED_LINES = 40_000;
+const WHEEL_STEP = 3;
+const HEADER_ROWS = 2;
+const FOOTER_ROWS = 4;
+
 function extractUrl(value: string): string | undefined {
   const embedded = value.match(/https?:\/\/[^\s<>"']+/i)?.[0];
   const candidate =
@@ -43,7 +51,7 @@ function extractUrl(value: string): string | undefined {
 }
 
 function separator(): string {
-  return "─".repeat(Math.max(40, Math.min(process.stdout.columns ?? 80, 100)));
+  return "─".repeat(Math.max(20, process.stdout.columns ?? 80));
 }
 
 function characterWidth(codePoint: number): number {
@@ -89,6 +97,45 @@ function displayWidth(value: string): number {
   );
 }
 
+function truncateToWidth(value: string, width: number, ellipsis = false): string {
+  if (displayWidth(value) <= width) return value;
+  const target = Math.max(0, width - (ellipsis ? 1 : 0));
+  let result = "";
+  let used = 0;
+  for (const character of value) {
+    const next = characterWidth(character.codePointAt(0) ?? 0);
+    if (used + next > target) break;
+    result += character;
+    used += next;
+  }
+  return ellipsis ? `${result}…` : result;
+}
+
+function wrapLine(value: string, width: number): string[] {
+  const text = value.replace(/\t/g, "    ");
+  if (text.length === 0) return [""];
+  if (width <= 0) return [text];
+  const rows: string[] = [];
+  let current = "";
+  let currentWidth = 0;
+  for (const character of text) {
+    const next = characterWidth(character.codePointAt(0) ?? 0);
+    if (currentWidth + next > width && currentWidth > 0) {
+      rows.push(current);
+      current = "";
+      currentWidth = 0;
+    }
+    if (next === 0 && currentWidth === 0 && rows.length > 0) {
+      rows[rows.length - 1] += character;
+      continue;
+    }
+    current += character;
+    currentWidth += next;
+  }
+  rows.push(current);
+  return rows;
+}
+
 export class Tui {
   private sessions: SessionSummary[] = [];
   private closed = false;
@@ -103,31 +150,39 @@ export class Tui {
   private cursorIndex = 0;
   private commandHistory: string[] = [];
   private historyIndex = 0;
-  private inputFrameVisible = false;
   private operationAbort?: AbortController;
   private operationStartedAt = 0;
   private operationLabel = "";
   private progressTimer?: NodeJS.Timeout;
-  private progressVisible = false;
+  private logicalLines: string[] = [];
+  private contentLines: string[] = [];
+  private wrappedWidth = 0;
+  private scrollOffset = 0;
+  private mouseBuffer = "";
+  private fullScreen = false;
+  private keyStream?: PassThrough;
 
   constructor(private readonly runtime: AppRuntime) {}
 
   async start(): Promise<void> {
-    if (!process.stdin.isTTY) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
       this.printStaticHelp();
       return;
     }
 
     await this.refreshSessions();
     this.sessionPath = this.sessions[0]?.path ?? "";
-    readline.emitKeypressEvents(process.stdin);
+    this.keyStream = new PassThrough();
+    readline.emitKeypressEvents(this.keyStream);
+    this.keyStream.on("keypress", this.handleKeypress);
     process.stdin.setRawMode(true);
     process.stdin.resume();
-    process.stdin.on("keypress", this.handleKeypress);
+    process.stdin.on("data", this.handleStdinData);
     process.stdout.on("resize", this.handleResize);
 
+    this.enterFullScreen();
     this.printHeader();
-    this.showInput();
+    this.render();
   }
 
   private printStaticHelp(): void {
@@ -136,36 +191,163 @@ export class Tui {
     console.log(HELP.join("\n"));
   }
 
+  private enterFullScreen(): void {
+    if (!process.stdout.isTTY) return;
+    this.fullScreen = true;
+    process.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
+    process.stdout.write("\x1b[?1000h\x1b[?1006h");
+  }
+
+  private leaveFullScreen(): void {
+    if (!this.fullScreen) return;
+    this.fullScreen = false;
+    process.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+  }
+
   private print(text = ""): void {
     if (this.closed) return;
-    this.clearProgress();
-    process.stdout.write(`${sanitizeTerminalText(text)}\n`);
-    if (this.busy) this.renderProgress();
+    this.appendText(text);
+    this.render();
   }
 
-  private renderProgress(): void {
-    if (this.closed || !this.busy) return;
-    const seconds = Math.floor((Date.now() - this.operationStartedAt) / 1000);
+  private printBlock(text: string): void {
+    this.print(text);
+  }
+
+  private appendText(text: string): void {
     const width = this.terminalWidth();
-    const chars = Array.from(
-      `[进行中] ${this.operationLabel} · ${seconds}s · Ctrl+C 取消`
-    );
-    let truncated = false;
-    while (chars.length > 0 && displayWidth(`${chars.join("")}…`) > width) {
-      chars.pop();
-      truncated = true;
+    if (this.wrappedWidth !== width) this.rewrap(width);
+    const rows = text.replace(/\r\n/g, "\n").split("\n");
+    const before = this.contentLines.length;
+    for (const row of rows) {
+      const clean = sanitizeTerminalText(row);
+      this.logicalLines.push(clean);
+      this.contentLines.push(...wrapLine(clean, width));
     }
-    const text = `${chars.join("")}${truncated ? "…" : ""}`;
-    process.stdout.write(
-      `\r\x1b[K${ANSI.dim}${sanitizeTerminalText(text)}${ANSI.reset}`
-    );
-    this.progressVisible = true;
+    if (this.logicalLines.length > MAX_LOGICAL_LINES) {
+      this.logicalLines.splice(0, this.logicalLines.length - MAX_LOGICAL_LINES);
+    }
+    if (this.contentLines.length > MAX_WRAPPED_LINES) {
+      this.contentLines.splice(0, this.contentLines.length - MAX_WRAPPED_LINES);
+    }
+    const added = Math.max(0, this.contentLines.length - before);
+    if (this.scrollOffset > 0) this.scrollOffset += added;
   }
 
-  private clearProgress(): void {
-    if (!this.progressVisible) return;
-    process.stdout.write("\r\x1b[K");
-    this.progressVisible = false;
+  private rewrap(width: number): void {
+    this.wrappedWidth = width;
+    const lines: string[] = [];
+    for (const line of this.logicalLines) {
+      lines.push(...wrapLine(line, width));
+    }
+    if (lines.length > MAX_WRAPPED_LINES) {
+      lines.splice(0, lines.length - MAX_WRAPPED_LINES);
+    }
+    this.contentLines = lines;
+  }
+
+  private render(): void {
+    if (this.closed || !process.stdout.isTTY) return;
+    const columns = this.terminalWidth();
+    const rows = this.terminalHeight();
+    if (this.wrappedWidth !== columns) this.rewrap(columns);
+
+    const contentHeight = this.contentHeight();
+    const maxOffset = Math.max(0, this.contentLines.length - contentHeight);
+    if (this.scrollOffset > maxOffset) this.scrollOffset = maxOffset;
+    const start = Math.max(
+      0,
+      this.contentLines.length - contentHeight - this.scrollOffset
+    );
+    const body = this.contentLines.slice(start, start + contentHeight);
+    while (body.length < contentHeight) body.push("");
+
+    const line = this.inputLine(columns);
+    const screen = [
+      this.headerLine(columns),
+      `${ANSI.dim}${"─".repeat(columns)}${ANSI.reset}`,
+      ...body.map((row) => truncateToWidth(row, columns)),
+      this.statusLine(columns),
+      this.inputTop(columns),
+      line.text,
+      this.inputBottom(columns)
+    ];
+
+    let output = "\x1b[?25l";
+    const limit = Math.min(screen.length, rows);
+    for (let index = 0; index < limit; index += 1) {
+      output += `\x1b[${index + 1};1H\x1b[2K${screen[index]}`;
+    }
+    if (!this.busy) {
+      output += `\x1b[${rows - 1};${Math.min(line.cursorColumn, columns)}H\x1b[?25h`;
+    }
+    process.stdout.write(output);
+  }
+
+  private headerLine(columns: number): string {
+    const left = "─ zws-Agent ";
+    const right = ` ${truncateToWidth(
+      this.providerSummary(),
+      Math.max(0, columns - displayWidth(left) - 4),
+      true
+    )} ─`;
+    const fill = Math.max(
+      0,
+      columns - displayWidth(left) - displayWidth(right)
+    );
+    return `${ANSI.cyan}${left}${ANSI.reset}${ANSI.dim}${"─".repeat(fill)}${right}${ANSI.reset}`;
+  }
+
+  private statusLine(columns: number): string {
+    let text: string;
+    if (this.busy) {
+      const seconds = Math.floor((Date.now() - this.operationStartedAt) / 1000);
+      text = ` [进行中] ${this.operationLabel} · ${seconds}s · Ctrl+C 取消`;
+    } else if (this.scrollOffset > 0) {
+      text = ` 已上滚 ${this.scrollOffset} 行 · PageDown 向下 · 共 ${this.contentLines.length} 行`;
+    } else {
+      const context =
+        this.conversation.length > 0
+          ? ` · 上下文 ${this.conversation.length} 条消息`
+          : "";
+      text = ` 就绪 · PageUp/PageDown 或滚轮查看历史${context}`;
+    }
+    return `${ANSI.dim}${truncateToWidth(text, columns, true)}${ANSI.reset}`;
+  }
+
+  private contentHeight(): number {
+    return Math.max(1, this.terminalHeight() - HEADER_ROWS - FOOTER_ROWS);
+  }
+
+  private terminalWidth(): number {
+    return Math.max(20, process.stdout.columns ?? 80);
+  }
+
+  private terminalHeight(): number {
+    return Math.max(8, process.stdout.rows ?? 24);
+  }
+
+  private scrollBy(delta: number): void {
+    const maxOffset = Math.max(
+      0,
+      this.contentLines.length - this.contentHeight()
+    );
+    this.scrollOffset = Math.max(
+      0,
+      Math.min(maxOffset, this.scrollOffset + delta)
+    );
+    this.render();
+  }
+
+  private scrollPage(direction: number): void {
+    this.scrollBy(direction * Math.max(1, this.contentHeight() - 1));
+  }
+
+  private clearContent(): void {
+    this.logicalLines = [];
+    this.contentLines = [];
+    this.scrollOffset = 0;
+    this.render();
   }
 
   private stopProgress(): void {
@@ -173,21 +355,15 @@ export class Tui {
       clearInterval(this.progressTimer);
       this.progressTimer = undefined;
     }
-    this.clearProgress();
   }
 
-  private terminalWidth(): number {
-    return Math.max(30, Math.min((process.stdout.columns ?? 80) - 1, 100));
-  }
-
-  private inputTop(): string {
-    const width = this.terminalWidth();
+  private inputTop(columns: number): string {
     const prefix = "╭─";
     const label = " 输入 ";
     const suffix = "╮";
     const fill = Math.max(
       2,
-      width - displayWidth(prefix) - displayWidth(label) - displayWidth(suffix)
+      columns - displayWidth(prefix) - displayWidth(label) - displayWidth(suffix)
     );
     return `${ANSI.cyan}${prefix}${label}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
   }
@@ -198,36 +374,34 @@ export class Tui {
       : this.providerLabel.replace(/^provider:\s*/, "");
   }
 
-  private inputBottom(): string {
+  private inputBottom(columns: number): string {
     const prefix = "╰─";
     const suffix = "╯";
-    const width = this.terminalWidth();
     const details = this.detailsExpanded ? "展开" : "收起";
     const provider = this.providerSummary();
     const info =
       [
-        ` Enter 发送 · /help 帮助 · 过程:${details} · ${provider} `,
+        ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · ${provider} `,
         ` Enter 发送 · /help · 过程:${details} · ${provider} `,
         ` Enter 发送 · 过程:${details} `,
         " Enter "
-      ].find((candidate) => displayWidth(candidate) + 3 <= width) ?? " ";
+      ].find((candidate) => displayWidth(candidate) + 3 <= columns) ?? " ";
     const fill = Math.max(
       0,
-      width -
-        displayWidth(prefix) -
-        displayWidth(info) -
-        displayWidth(suffix)
+      columns - displayWidth(prefix) - displayWidth(info) - displayWidth(suffix)
     );
     return `${ANSI.dim}${prefix}${info}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
   }
 
-  private inputLine(): { text: string; cursorDistanceFromEnd: number } {
-    const width = this.terminalWidth();
+  private inputLine(columns: number): {
+    text: string;
+    cursorColumn: number;
+  } {
     const prefix = "│ › ";
     const suffix = " │";
     const available = Math.max(
       4,
-      width - displayWidth(prefix) - displayWidth(suffix)
+      columns - displayWidth(prefix) - displayWidth(suffix)
     );
     let start = 0;
     while (
@@ -237,7 +411,7 @@ export class Tui {
     ) {
       start += 1;
     }
-    let visible = this.inputChars.slice(start, this.cursorIndex);
+    const visible = this.inputChars.slice(start, this.cursorIndex);
     let remaining = available - displayWidth(visible.join(""));
     let end = this.cursorIndex;
     while (end < this.inputChars.length) {
@@ -251,49 +425,57 @@ export class Tui {
     }
     const content = visible.join("");
     const padding = " ".repeat(Math.max(0, remaining));
-    const distance =
-      displayWidth(this.inputChars.slice(this.cursorIndex, end).join("")) +
-      padding.length +
-      displayWidth(suffix);
+    const cursorColumn =
+      displayWidth(prefix) +
+      displayWidth(this.inputChars.slice(start, this.cursorIndex).join("")) +
+      1;
     return {
       text: `${ANSI.cyan}${prefix}${ANSI.reset}${content}${padding}${ANSI.cyan}${suffix}${ANSI.reset}`,
-      cursorDistanceFromEnd: distance
+      cursorColumn
     };
-  }
-
-  private clearInputFrame(): void {
-    if (!this.inputFrameVisible) return;
-    process.stdout.write("\r\x1b[1A\x1b[J");
-    this.inputFrameVisible = false;
-  }
-
-  private drawInputFrame(final = false): void {
-    this.clearInputFrame();
-    const line = this.inputLine();
-    const top = this.inputTop();
-    const bottom = this.inputBottom();
-    if (final) {
-      process.stdout.write(`${top}\n${line.text}\n${bottom}\n`);
-      return;
-    }
-    process.stdout.write(`${top}\n${line.text}\x1b[s\n${bottom}\x1b[u`);
-    if (line.cursorDistanceFromEnd > 0) {
-      process.stdout.write(`\x1b[${line.cursorDistanceFromEnd}D`);
-    }
-    this.inputFrameVisible = true;
   }
 
   private showInput(): void {
     if (this.closed || this.busy) return;
-    this.drawInputFrame();
+    this.render();
   }
 
   private redrawInput(): void {
-    if (!this.closed && !this.busy) this.drawInputFrame();
+    if (!this.closed && !this.busy) this.render();
   }
 
   private readonly handleResize = (): void => {
-    this.redrawInput();
+    this.render();
+  };
+
+  private readonly handleStdinData = (chunk: Buffer | string): void => {
+    const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    this.mouseBuffer += text;
+    let passthrough = "";
+    while (this.mouseBuffer.length > 0) {
+      const start = this.mouseBuffer.indexOf("\x1b[<");
+      if (start === -1) {
+        passthrough += this.mouseBuffer;
+        this.mouseBuffer = "";
+        break;
+      }
+      passthrough += this.mouseBuffer.slice(0, start);
+      const rest = this.mouseBuffer.slice(start);
+      const match = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(rest);
+      if (match) {
+        const button = Number(match[1]) & ~(4 | 8 | 16);
+        if (button === 64) this.scrollBy(WHEEL_STEP);
+        else if (button === 65) this.scrollBy(-WHEEL_STEP);
+        this.mouseBuffer = rest.slice(match[0].length);
+        continue;
+      }
+      if (/^\x1b\[<\d*(?:;\d*){0,2}[Mm]?$/.test(rest)) {
+        this.mouseBuffer = rest;
+        break;
+      }
+      this.mouseBuffer = rest.slice(3);
+    }
+    if (passthrough) this.keyStream?.write(passthrough);
   };
 
   private readonly handleKeypress = (
@@ -313,6 +495,14 @@ export class Tui {
         return;
       }
       this.quit();
+      return;
+    }
+    if (key.name === "pageup") {
+      this.scrollPage(1);
+      return;
+    }
+    if (key.name === "pagedown") {
+      this.scrollPage(-1);
       return;
     }
     if (this.busy) return;
@@ -373,12 +563,10 @@ export class Tui {
       return;
     }
     if (key.ctrl && key.name === "l") {
-      process.stdout.write("\x1b[2J\x1b[H");
-      this.inputFrameVisible = false;
-      this.redrawInput();
+      this.clearContent();
       return;
     }
-    if (text && !key.ctrl && !key.meta) {
+    if (text && !key.ctrl && !key.meta && !text.includes("\x1b")) {
       const characters = Array.from(text).filter(
         (character) => character !== "\r" && character !== "\n"
       );
@@ -415,10 +603,9 @@ export class Tui {
 
   private async submitInput(): Promise<void> {
     const value = this.inputChars.join("");
-    this.drawInputFrame(true);
-    this.inputFrameVisible = false;
     this.inputChars = [];
     this.cursorIndex = 0;
+    this.scrollOffset = 0;
     const input = value.trim();
     if (input && this.commandHistory.at(-1) !== input) {
       this.commandHistory.push(input);
@@ -427,14 +614,9 @@ export class Tui {
     await this.handleLine(input);
   }
 
-  private printBlock(text: string): void {
-    const rows = text.replace(/\r\n/g, "\n").split("\n");
-    for (const row of rows) this.print(row);
-  }
-
   private printHeader(): void {
-    this.print(`zws-Agent  ${this.providerLabel}`);
-    this.print("普通终端滚动模式：鼠标滚轮、滚动条和终端快捷键均可自由查看输出。");
+    this.print(`zws-Agent 已就绪  ${this.providerLabel}`);
+    this.print("全屏界面：PageUp/PageDown 或鼠标滚轮浏览历史，Shift+拖动可选中文本。");
     this.print("输出过程默认展开；输入 /details 可收起或重新展开。");
     this.print(separator());
     if (this.sessions[0]) {
@@ -466,7 +648,7 @@ export class Tui {
     this.operationLabel = label;
     this.print("");
     this.print(`[任务] ${label}`);
-    this.progressTimer = setInterval(() => this.renderProgress(), 1000);
+    this.progressTimer = setInterval(() => this.render(), 1000);
   }
 
   private finishOperation(): void {
@@ -560,8 +742,8 @@ export class Tui {
       return;
     }
     if (command === "/clear") {
-      process.stdout.write("\x1b[2J\x1b[H");
-      this.print("当前屏幕已清空；历史日志和终端滚动缓冲区不会被删除。");
+      this.clearContent();
+      this.print("当前内容区已清空；历史日志不会删除。");
       this.prompt();
       return;
     }
@@ -856,13 +1038,15 @@ export class Tui {
     this.closed = true;
     this.stopProgress();
     this.operationAbort?.abort();
+    process.stdin.off("data", this.handleStdinData);
+    process.stdout.off("resize", this.handleResize);
+    this.keyStream?.off("keypress", this.handleKeypress);
+    this.keyStream?.destroy();
+    this.leaveFullScreen();
     if (process.stdin.isTTY) {
       process.stdin.setRawMode(false);
       process.stdin.pause();
     }
-    process.stdin.off("keypress", this.handleKeypress);
-    process.stdout.off("resize", this.handleResize);
-    process.stdout.write("\n");
     if (force) {
       process.exit(0);
     }
