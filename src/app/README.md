@@ -8,7 +8,7 @@ src/app/
 ├── env.ts        # .env 文件读取
 ├── index.ts      # 应用启动入口
 ├── prompt.ts     # Agent 系统提示词与默认任务
-├── runtime.ts    # 摘要读取、npm 脚本执行、追踪
+├── runtime.ts    # Agent、Web Search、Web Fetch、采集、历史和追踪
 ├── trace.ts      # JSONL 运行追踪
 ├── tui/          # 终端交互界面
 └── README.md
@@ -20,4 +20,4 @@ src/app/
 npm start
 ```
 
-应用层不直接实现页面或评论解析。`runtime.ts` 调用统一抓取服务、Agent 和项目脚本；评论类型由来源注册表自动选择，运行追踪保存到 `data/app-traces/`。
+应用层不直接实现页面或评论解析。`runtime.ts` 调用统一抓取服务、Web Search、Web Fetch 和 Agent，并从 `data/agent-sessions/` 读取历史会话；评论类型由来源注册表自动选择，运行追踪保存到 `data/app-traces/`。

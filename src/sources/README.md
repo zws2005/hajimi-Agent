@@ -22,20 +22,10 @@ export interface CrawlSource<T> {
 
 | URL | 来源 | 输出 |
 | --- | --- | --- |
-| `book.douban.com/top250` | 豆瓣 Top250 专用适配器 | CSV |
 | `item.jd.com/<商品ID>.html` | 京东商品评论适配器 | 评论 CSV |
 | `douyin.com/video/<视频ID>` | 抖音视频评论适配器 | 评论 CSV |
-| `movie.douban.com/subject/<电影ID>/` | 豆瓣电影短评 API | 评论 CSV |
 | Letterboxd / IMDb / Rotten Tomatoes 评论页 | 静态电影评论适配器 | 评论 CSV |
 | 其他 HTTP/HTTPS 页面 | `web-page.ts` 通用网页适配器 | JSON |
-
-`douban-books.ts` 实现豆瓣读书 Top250 批量抓取：
-
-- 页大小：25
-- 最大页数：10
-- 分页参数：`?start=`
-- 解析器：Cheerio 定位 `tr.item`
-- 输出：`booksToCsv`
 
 `web-page.ts` 实现单网址通用抓取：
 
@@ -49,7 +39,6 @@ export interface CrawlSource<T> {
 
 - `jd-product-comments.ts`：Playwright 驱动系统 Chromium，滚动商品评论并解析页面自身接口响应。
 - `douyin-video-comments.ts`：加载视频评论面板，截获页面自身评论响应；支持 Cookie 或 storage state。
-- `douban-movie-comments.ts`：调用移动版公开短评 JSON API，支持分页。
 - `movie-review-pages.ts`：解析电影评论页面中的 JSON-LD `Review` 与常见评论 DOM。
 
 `CrawlSource<T>` 可选 `collect()` 用于动态页面或非 HTML 分页；普通来源继续使用

@@ -16,9 +16,6 @@ export function isSupportedMovieReviewUrl(rawUrl: string): boolean {
   if (url.hostname.endsWith("rottentomatoes.com")) {
     return /\/reviews\/?/.test(url.pathname);
   }
-  if (url.hostname === "movie.douban.com") {
-    return /\/subject\/\d+\/reviews\/?/.test(url.pathname);
-  }
   return false;
 }
 

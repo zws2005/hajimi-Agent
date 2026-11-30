@@ -10,12 +10,14 @@ export interface FetchPageOptions {
   timeoutMs?: number;
   retryBaseMs?: number;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 }
 
 export interface FetchPageResult {
   html: string;
   status: number;
   finalUrl: string;
+  contentType: string;
 }
 
 export class HttpError extends Error {
@@ -50,6 +52,12 @@ export async function fetchPage(
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const abortFromCaller = () => controller.abort(options.signal?.reason);
+    if (options.signal?.aborted) {
+      abortFromCaller();
+    } else {
+      options.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    }
 
     try {
       const response = await fetch(url, {
@@ -72,15 +80,24 @@ export async function fetchPage(
         if (!html.trim()) {
           throw new Error(`Empty response body while fetching ${url}`);
         }
-        return { html, status: response.status, finalUrl: response.url || url };
+        return {
+          html,
+          status: response.status,
+          finalUrl: response.url || url,
+          contentType: response.headers.get("content-type") ?? ""
+        };
       }
     } catch (error) {
       lastError = error;
+      if (options.signal?.aborted) {
+        throw new Error("fetch cancelled");
+      }
       if (error instanceof HttpError && !isRetryableStatus(error.status)) {
         throw error;
       }
     } finally {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abortFromCaller);
     }
 
     if (attempt < attempts) {

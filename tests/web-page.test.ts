@@ -82,14 +82,15 @@ test("normalizes and validates a single HTTP URL", () => {
 });
 
 test("resolves known and generic sources through the source registry", () => {
-  const douban = resolveCrawlSource("https://book.douban.com/top250?start=25");
-  assert.equal(douban.kind, "douban-books-top250");
-  assert.equal(douban.extension, "csv");
-  assert.equal(douban.source.buildPageUrl(0), "https://book.douban.com/top250?start=25");
-
   const generic = resolveCrawlSource("https://example.com/article");
   assert.equal(generic.kind, "web-page");
   assert.equal(generic.extension, "json");
+
+  const reviews = resolveCrawlSource(
+    "https://www.imdb.com/title/tt0133093/reviews/"
+  );
+  assert.equal(reviews.kind, "movie-review-page");
+  assert.equal(reviews.extension, "csv");
 });
 
 test("crawls exactly one URL and writes JSON through the generic source", async () => {

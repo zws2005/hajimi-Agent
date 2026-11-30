@@ -136,7 +136,7 @@ const response = await provider.complete({
 console.log(response.toolCalls);
 ```
 
-Demo Provider 返回固定的 `fetch_top250_page` 工具调用，用于验证 Agent 循环协议，不调用外部模型。
+Demo Provider 返回固定的 `crawl_url` 工具调用，用于验证 Agent 循环协议，不调用外部模型。
 
 ## 规划中：适配器注册
 

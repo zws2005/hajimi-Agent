@@ -1,12 +1,5 @@
-import { booksToCsv } from "../csv";
 import type { CommentRecord } from "../comment-types";
-import type { RawBookRecord } from "../types";
 import type { RawWebPageRecord } from "../web-page-types";
-import {
-  createDoubanMovieCommentSource,
-  extractDoubanMovieId
-} from "./douban-movie-comments";
-import { doubanBooksSource } from "./douban-books";
 import {
   createDouyinVideoCommentSource,
   extractDouyinVideoId
@@ -23,20 +16,12 @@ import { createWebPageSource } from "./web-page";
 import type { CrawlSource } from "./types";
 
 export type CrawlSourceKind =
-  | "douban-books-top250"
   | "web-page"
-  | "douban-movie-comments"
   | "jd-product-comments"
   | "douyin-video-comments"
   | "movie-review-page";
 
 export type ResolvedCrawlSource =
-  | {
-      kind: "douban-books-top250";
-      url: string;
-      extension: "csv";
-      source: CrawlSource<RawBookRecord>;
-    }
   | {
       kind: "web-page";
       url: string;
@@ -45,7 +30,6 @@ export type ResolvedCrawlSource =
     }
   | {
       kind:
-        | "douban-movie-comments"
         | "jd-product-comments"
         | "douyin-video-comments"
         | "movie-review-page";
@@ -76,55 +60,15 @@ export function normalizeCrawlUrl(raw: string): string {
   return url.toString();
 }
 
-function createDoubanPageSource(url: string): CrawlSource<RawBookRecord> {
-  const parsedUrl = new URL(url);
-  const pageStart = Math.max(0, Number(parsedUrl.searchParams.get("start") ?? 0) || 0);
-  return {
-    name: "douban-books-top250-page",
-    pageSize: doubanBooksSource.pageSize,
-    maxPages: 1,
-    defaultFileName: "douban-top250.csv",
-    buildPageUrl() {
-      return parsedUrl.toString();
-    },
-    parsePage(html, _pageStart, context) {
-      return doubanBooksSource.parsePage(html, pageStart, context);
-    },
-    serialize(items) {
-      return booksToCsv(items);
-    }
-  };
-}
-
 export function resolveCrawlSource(rawUrl: string): ResolvedCrawlSource {
   const url = normalizeCrawlUrl(rawUrl);
   const parsed = new URL(url);
-  if (
-    parsed.hostname === "book.douban.com" &&
-    /^\/top250\/?$/.test(parsed.pathname)
-  ) {
-    return {
-      kind: "douban-books-top250",
-      url,
-      extension: "csv",
-      source: createDoubanPageSource(url)
-    };
-  }
   if (isSupportedMovieReviewUrl(url)) {
     return {
       kind: "movie-review-page",
       url,
       extension: "csv",
       source: createMovieReviewPageSource(url)
-    };
-  }
-  const doubanMovieId = extractDoubanMovieId(url);
-  if (doubanMovieId) {
-    return {
-      kind: "douban-movie-comments",
-      url,
-      extension: "csv",
-      source: createDoubanMovieCommentSource(url, doubanMovieId)
     };
   }
   const jdProductId = extractJdProductId(url);

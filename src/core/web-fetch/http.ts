@@ -1,0 +1,79 @@
+import { fetchPage } from "../../fetch";
+import { normalizeText } from "../../normalize";
+import { parseWebPage } from "../../web-parser";
+import type {
+  WebFetchOptions,
+  WebFetchProvider,
+  WebFetchResult
+} from "./types";
+
+function boundedMaxChars(value: number | undefined): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 20_000;
+  return Math.min(200_000, Math.max(1_000, Math.trunc(parsed)));
+}
+
+/**
+ * HTTP Provider backed by the existing fetchPage implementation.
+ *
+ * It supports HTML, JSON and plain text. Future providers can add browser
+ * rendering, caching or proxy behavior without changing WebFetchService.
+ */
+export class HttpWebFetchProvider implements WebFetchProvider {
+  readonly name = "http";
+
+  async fetch(url: string, options: WebFetchOptions = {}): Promise<WebFetchResult> {
+    const maxChars = boundedMaxChars(options.maxChars);
+    const fetched = await fetchPage(url, options);
+    const contentType = fetched.contentType.toLowerCase();
+    const isHtml =
+      contentType.includes("text/html") ||
+      contentType.includes("application/xhtml+xml") ||
+      (!contentType && /^\s*</.test(fetched.html));
+
+    if (isHtml) {
+      const page = parseWebPage(fetched.html, url, {
+        finalUrl: fetched.finalUrl
+      });
+      const content = page.content || page.description;
+      return {
+        provider: this.name,
+        requestedUrl: url,
+        finalUrl: fetched.finalUrl,
+        status: fetched.status,
+        contentType: fetched.contentType,
+        title: page.title,
+        description: page.description,
+        author: page.author,
+        publishedAt: page.publishedAt,
+        language: page.language,
+        content: content.slice(0, maxChars),
+        headings: page.headings.slice(0, 50).map((heading) => heading.text),
+        links: page.links.slice(0, 100),
+        contentLength: content.length,
+        truncated: content.length > maxChars,
+        fetchedAt: page.fetchedAt
+      };
+    }
+
+    const content = normalizeText(fetched.html);
+    return {
+      provider: this.name,
+      requestedUrl: url,
+      finalUrl: fetched.finalUrl,
+      status: fetched.status,
+      contentType: fetched.contentType,
+      title: "",
+      description: "",
+      author: "",
+      publishedAt: "",
+      language: "",
+      content: content.slice(0, maxChars),
+      headings: [],
+      links: [],
+      contentLength: content.length,
+      truncated: content.length > maxChars,
+      fetchedAt: new Date().toISOString()
+    };
+  }
+}

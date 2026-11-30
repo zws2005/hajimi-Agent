@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BingSearchProvider } from "../src/core/websearch";
+import {
+  BingSearchProvider,
+  DeepSeekSearchProvider,
+  TavilySearchProvider,
+  createSearchProvider
+} from "../src/core/websearch";
 
 test("Bing provider parses search results", async () => {
   const html = `<ol>
@@ -16,4 +21,102 @@ test("Bing provider parses search results", async () => {
     url: "https://example.com/a",
     snippet: "摘要 A"
   });
+});
+
+test("Tavily provider uses bearer auth and maps rich results", async () => {
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer tvly-test");
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        answer: "Tavily answer",
+        results: [
+          {
+            title: "Tavily result",
+            url: "https://example.com/tavily",
+            content: "snippet",
+            raw_content: "full content",
+            score: 0.91,
+            published_date: "2026-11-20T00:00:00Z"
+          }
+        ]
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const response = await new TavilySearchProvider(
+    "tvly-test",
+    "https://api.tavily.com/search",
+    fakeFetch
+  ).search("test", {
+    limit: 5,
+    topic: "news",
+    includeContent: true
+  });
+  assert.equal(requestBody.topic, "news");
+  assert.equal(requestBody.include_raw_content, true);
+  assert.equal(response.answer, "Tavily answer");
+  assert.equal(response.results[0]?.content, "full content");
+  assert.equal(response.results[0]?.score, 0.91);
+});
+
+test("DeepSeek provider calls the tools search endpoint", async () => {
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer deepseek-test");
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        results: [
+          {
+            rerank_score: 2.2,
+            title: "DeepSeek result",
+            url: "https://example.com/deepseek",
+            snippet: "short",
+            summary: "long summary",
+            content: "full content",
+            site_name: "Example",
+            date: "2026-11-25T00:00:00Z"
+          }
+        ]
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const response = await new DeepSeekSearchProvider(
+    "deepseek-test",
+    "https://api.deepseek.com/v1/tools/search",
+    fakeFetch
+  ).search("test", { limit: 5, includeContent: true });
+  assert.equal(requestBody.count, 5);
+  assert.equal(requestBody.need_content, true);
+  assert.equal(response.results[0]?.summary, "long summary");
+  assert.equal(response.results[0]?.siteName, "Example");
+  assert.equal(response.results[0]?.score, 2.2);
+});
+
+test("search provider selection supports Tavily and DeepSeek keys", () => {
+  assert.equal(
+    createSearchProvider({
+      WEB_SEARCH_PROVIDER: "tavily",
+      TAVILY_API_KEY: "tvly-test"
+    }).name,
+    "tavily"
+  );
+  assert.equal(
+    createSearchProvider({
+      WEB_SEARCH_PROVIDER: "deepseek",
+      DEEPSEEK_API_KEY: "deepseek-test"
+    }).name,
+    "deepseek"
+  );
+  assert.throws(
+    () => createSearchProvider({ WEB_SEARCH_PROVIDER: "deepseek" }),
+    /DEEPSEEK_API_KEY/
+  );
 });

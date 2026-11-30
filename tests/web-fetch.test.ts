@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createWebFetchPlugin,
+  createWebFetchProvider,
+  DeepSeekWebFetchProvider,
+  HttpWebFetchProvider,
+  TavilyWebFetchProvider,
+  WebFetchService,
+  type WebFetchProvider,
+  type WebFetchResult
+} from "../src/core/web-fetch";
+import { ToolRegistry } from "../src/core/agent";
+import { PluginRegistry } from "../src/core/plugins/providers/deepseek";
+import { SessionLog } from "../src/core/session";
+
+test("web-fetch reads HTML without writing crawl output", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      `<html lang="zh-CN"><head>
+         <meta property="og:title" content="测试页面">
+         <meta name="description" content="页面摘要">
+       </head><body>
+         <article><h1>测试页面</h1><p>第一段正文。</p><p>第二段正文。</p></article>
+       </body></html>`,
+      {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" }
+      }
+    );
+
+  try {
+    const result = await new WebFetchService().fetch(
+      "https://example.com/article"
+    );
+    assert.equal(result.status, 200);
+    assert.equal(result.finalUrl, "https://example.com/article");
+    assert.equal(result.title, "测试页面");
+    assert.equal(result.description, "页面摘要");
+    assert.equal(result.language, "zh-CN");
+    assert.match(result.content, /第一段正文/);
+    assert.match(result.content, /第二段正文/);
+    assert.equal(result.truncated, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("web-fetch returns JSON and plain content as text", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response('{"ok":true,"message":"hello"}', {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    });
+
+  try {
+    const result = await new WebFetchService().fetch(
+      "https://example.com/api"
+    );
+    assert.equal(result.contentType, "application/json");
+    assert.equal(result.content, '{"ok":true,"message":"hello"}');
+    assert.equal(result.title, "");
+    assert.equal(result.links.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("web-fetch rejects non-HTTP URLs", async () => {
+  await assert.rejects(
+    () => new WebFetchService().fetch("ftp://example.com/file"),
+    /HTTP\/HTTPS/
+  );
+});
+
+test("web-fetch supports provider selection and custom providers", async () => {
+  assert.equal(
+    createWebFetchProvider({ WEB_FETCH_PROVIDER: "http" }).name,
+    new HttpWebFetchProvider().name
+  );
+  assert.throws(
+    () => createWebFetchProvider({ WEB_FETCH_PROVIDER: "unknown" }),
+    /未知 Web Fetch Provider/
+  );
+  assert.equal(
+    createWebFetchProvider({
+      WEB_FETCH_PROVIDER: "tavily",
+      TAVILY_API_KEY: "tvly-test"
+    }).name,
+    "tavily"
+  );
+  assert.equal(
+    createWebFetchProvider({
+      WEB_FETCH_PROVIDER: "deepseek",
+      DEEPSEEK_API_KEY: "deepseek-test"
+    }).name,
+    "deepseek"
+  );
+
+  let requestedUrl = "";
+  let requestedMaxChars = 0;
+  const custom: WebFetchProvider = {
+    name: "custom",
+    async fetch(url, options): Promise<WebFetchResult> {
+      requestedUrl = url;
+      requestedMaxChars = options?.maxChars ?? 0;
+      return {
+        provider: "custom",
+        requestedUrl: url,
+        finalUrl: url,
+        status: 200,
+        contentType: "text/plain",
+        title: "",
+        description: "",
+        author: "",
+        publishedAt: "",
+        language: "",
+        content: "ok",
+        headings: [],
+        links: [],
+        contentLength: 2,
+        truncated: false,
+        fetchedAt: "2026-11-30T00:00:00.000Z"
+      };
+    }
+  };
+  const result = await new WebFetchService(custom).fetch("example.com", {
+    maxChars: 10
+  });
+  assert.equal(result.provider, "custom");
+  assert.equal(requestedUrl, "https://example.com/");
+  assert.equal(requestedMaxChars, 1_000);
+});
+
+test("Tavily web-fetch provider maps Extract API content", async () => {
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer tvly-test");
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        results: [
+          {
+            url: "https://example.com/article",
+            raw_content: "# Example article\n\nArticle content.",
+            published_date: "2026-11-25T00:00:00Z"
+          }
+        ],
+        failed_results: []
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const result = await new TavilyWebFetchProvider(
+    "tvly-test",
+    "https://api.tavily.com/extract",
+    fakeFetch
+  ).fetch("https://example.com/article", { maxChars: 20_000 });
+  assert.deepEqual(requestBody.urls, ["https://example.com/article"]);
+  assert.equal(result.provider, "tavily");
+  assert.equal(result.title, "Example article");
+  assert.match(result.content, /Article content/);
+  assert.equal(result.publishedAt, "2026-11-25T00:00:00Z");
+});
+
+test("DeepSeek web-fetch provider maps tools/fetch content", async () => {
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer deepseek-test");
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      url: "https://example.com/article"
+    });
+    return new Response(
+      JSON.stringify({
+        title: "DeepSeek article",
+        content: "# DeepSeek article\n\nMarkdown content."
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const result = await new DeepSeekWebFetchProvider(
+    "deepseek-test",
+    "https://api.deepseek.com/v1/tools/fetch",
+    fakeFetch
+  ).fetch("https://example.com/article", { maxChars: 20_000 });
+  assert.equal(result.provider, "deepseek");
+  assert.equal(result.title, "DeepSeek article");
+  assert.match(result.content, /Markdown content/);
+  assert.equal(result.contentType, "text/markdown");
+});
+
+test("web-fetch plugin registers the web_fetch agent tool", async () => {
+  const provider: WebFetchProvider = {
+    name: "mock",
+    async fetch(url): Promise<WebFetchResult> {
+      return {
+        provider: "mock",
+        requestedUrl: url,
+        finalUrl: url,
+        status: 200,
+        contentType: "text/plain",
+        title: "Mock",
+        description: "",
+        author: "",
+        publishedAt: "",
+        language: "en",
+        content: "mock content",
+        headings: [],
+        links: [],
+        contentLength: 12,
+        truncated: false,
+        fetchedAt: "2026-11-30T00:00:00.000Z"
+      };
+    }
+  };
+  const tools = new ToolRegistry();
+  const plugins = new PluginRegistry(new SessionLog(), tools);
+  await plugins.setup([
+    createWebFetchPlugin({
+      service: new WebFetchService(provider)
+    })
+  ]);
+  try {
+    assert.ok(tools.schemas().some((schema) => schema.name === "web_fetch"));
+    const result = await tools.execute(
+      {
+        id: "webfetch-1",
+        name: "web_fetch",
+        arguments: { url: "https://example.com", maxChars: 1000 }
+      },
+      { sessionId: "test", signal: new AbortController().signal }
+    );
+    assert.equal(result.isError, false);
+    assert.match(result.content, /mock content/);
+  } finally {
+    await plugins.dispose();
+  }
+});

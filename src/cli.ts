@@ -1,9 +1,8 @@
 import path from "node:path";
-import { crawlDoubanTop250, crawlUrl } from "./crawler";
+import { crawlUrl } from "./crawler";
 
 interface CliOptions {
   url?: string;
-  douban: boolean;
   pages?: number;
   pageSize?: number;
   delayMs?: number;
@@ -11,29 +10,25 @@ interface CliOptions {
   help: boolean;
 }
 
-const HELP = `zws-Agent 网页采集器
+const HELP = `zws-Agent 多站点网页采集器
 
 用法:
   npm start                         启动交互终端
   npm run crawl -- <网址>           抓取一个网址
-  npm run crawl -- --douban         抓取豆瓣读书 Top250（兼容旧流程）
 
 选项:
   --url <网址>                      要抓取的 HTTP/HTTPS 网址
   --output <path>                   输出文件路径
-  --douban                          使用豆瓣 Top250 批量适配器
-  --pages <n>                       抓取页数（评论来源默认 3，豆瓣 Top250 默认 10）
-  --page-size <n>                   每页条目数（评论来源使用站点限制或默认值）
+  --pages <n>                       评论加载页数/批次数，默认由适配器决定
+  --page-size <n>                   每页条目数，默认由适配器决定
   --delay-ms <n>                    页面/滚动批次等待毫秒数，默认 1500
-  -h, --help                        显示帮助
+  -h, --help                       显示帮助
 
 示例:
   npm run crawl -- https://example.com/article
   npm run crawl -- https://item.jd.com/100012043978.html --pages 5
   npm run crawl -- https://www.douyin.com/video/<视频ID>
-  npm run crawl -- https://movie.douban.com/subject/1292052/
-  npm run crawl -- https://book.douban.com/top250 --output data/pages/douban.csv
-  npm run crawl -- --douban --pages 2
+  npm run crawl -- https://letterboxd.com/film/example/reviews/
 `;
 
 function parsePositiveInteger(name: string, raw: string): number {
@@ -48,20 +43,12 @@ function parseCliOptions(args: string[]): CliOptions {
   const values = new Map<string, string>();
   const positional: string[] = [];
   const valueOptions = new Set(["url", "output", "pages", "page-size", "delay-ms"]);
-  let douban = false;
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     if (!argument) continue;
     if (argument === "--help" || argument === "-h") {
-      return {
-        douban: false,
-        help: true
-      };
-    }
-    if (argument === "--douban") {
-      douban = true;
-      continue;
+      return { help: true };
     }
     if (!argument.startsWith("--")) {
       positional.push(argument);
@@ -85,22 +72,11 @@ function parseCliOptions(args: string[]): CliOptions {
     index += 1;
   }
 
-  const hasLegacyDoubanOption =
-    values.has("pages") || values.has("page-size") || values.has("delay-ms");
-  if (hasLegacyDoubanOption && !values.has("url") && positional.length === 0) {
-    douban = true;
-  }
-
   if (positional.length > 1) {
     throw new Error(`只支持一次抓取一个网址，收到 ${positional.length} 个参数`);
   }
-  const url = values.get("url") ?? positional[0];
-  if (douban && url) {
-    throw new Error("--douban 与单网址模式不能同时使用");
-  }
   return {
-    url,
-    douban,
+    url: values.get("url") ?? positional[0],
     pages: values.has("pages")
       ? parsePositiveInteger("--pages", values.get("pages") as string)
       : undefined,
@@ -134,17 +110,6 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
-
-  if (options.douban) {
-    await crawlDoubanTop250({
-      pages: options.pages,
-      pageSize: options.pageSize,
-      delayMs: options.delayMs,
-      outputPath: options.outputPath
-    });
-    return;
-  }
-
   if (options.url) {
     const result = await crawlUrl(options.url, {
       pages: options.pages,
@@ -165,7 +130,6 @@ async function main(): Promise<void> {
     }
     return;
   }
-
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     console.log(HELP);
     return;

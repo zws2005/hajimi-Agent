@@ -6,7 +6,7 @@
 
 1. 显示项目摘要和对话记录。
 2. 接收网址、自然语言任务和斜杠命令。
-3. 调用 `AppRuntime` 执行 Agent、Web Search 或项目脚本。
+3. 调用 `AppRuntime` 执行 Agent、Web Search 或单网址采集。
 4. 显示模型、工具 trace、最终回复和 Session 路径。
 
 TUI 不直接实现爬虫、模型调用或搜索逻辑。
@@ -20,7 +20,7 @@ src/app/
 ├── index.ts      # 应用启动入口
 ├── presets.ts    # crawler / research Preset
 ├── prompt.ts     # Agent system prompt
-├── runtime.ts    # Agent、Web Search、脚本和 Trace
+├── runtime.ts    # Agent、Web Search、采集和 Trace
 ├── trace.ts      # JSONL 运行追踪
 └── tui/
     ├── index.ts  # 导出 Tui
@@ -41,8 +41,8 @@ graph TD
   RUNTIME --> LLM["core/llm"]
   RUNTIME --> AGENT["core/agent-loop"]
   RUNTIME --> WEB["core/websearch"]
+  RUNTIME --> FETCH["core/web-fetch"]
   RUNTIME --> TRACE["app/trace.ts"]
-  RUNTIME --> SUMMARY["analysis/summary.json"]
   TUI --> READLINE["node:readline"]
 ```
 
@@ -55,7 +55,6 @@ npm start
   → loadEnvFile()
   → new AppRuntime()
   → new Tui(runtime).start()
-  → 读取 analysis/summary.json
   → 渲染聊天界面
 ```
 
@@ -63,13 +62,13 @@ npm start
 
 | 区域 | 内容 |
 | --- | --- |
-| 顶部状态栏 | `provider/model · 状态 · 待处理数` |
-| 帮助行 | `/help`、Esc、Ctrl+C |
-| 会话区 | 用户消息、工具 trace、Agent 回复、本轮完成 |
-| 输入行 | `> 当前输入█` |
-| 底部状态 | 最近一次 Agent Session JSONL 路径 |
+| 顶部信息 | 产品名称、模型、最近会话和使用提示 |
+| 会话区 | 普通终端滚动缓冲区中的任务、过程和回复 |
+| 输入区 | 自定义三行闭合框，包含输入、右侧边框和操作帮助 |
+| 过程区 | 可通过 `/details` 展开或收起的工具调用和抓取进度 |
 
-每次按键只更新输入行并重新绘制当前可见会话。
+TUI 不进入备用屏幕，也不自行维护可视窗口。所有输出直接写入普通终端，
+鼠标滚轮、滚动条和终端自带滚动快捷键都能浏览完整历史。
 
 ## 6. 输入与命令
 
@@ -80,17 +79,19 @@ npm start
 | `/help` | 显示帮助 |
 | `/crawl [网址]` | 抓取一个网址；省略网址时等待下一次输入 |
 | `/crawl 网址 --pages N` | 指定评论加载批次数 |
-| `/sites` | 显示普通网页、图书和评论来源适配器 |
-| `/summary` | 刷新并显示数据摘要 |
+| `/web-fetch 网址` | 只读获取网页正文，不生成采集结果 |
+| `/sites` | 显示普通网页和评论来源适配器 |
+| `/history` | 列出最近 Agent 会话 |
+| `/history <编号\|latest>` | 加载历史会话 |
+| `/details [on\|off\|show]` | 切换过程显示或重放最近一次过程 |
 | `/search <关键词>` | 直接执行 Web Search |
 | `/trace` | 显示最新 trace 文件最近 20 行 |
-| `/analyze` | 执行 `npm run analyze` |
-| `/pipeline` | 抓取豆瓣 Top250 并分析 |
 | `/session` | 显示最近一次 Agent Session 路径 |
-| `/clear` | 清空会话记录 |
+| `/clear` | 清空当前屏幕，不删除日志 |
 | `/quit` | 退出 |
 
-`Esc` 清空当前输入，`Ctrl+C` 退出。
+`Esc` 清空输入，左右键/Home/End 移动光标，上下键浏览命令历史，
+`Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
 
 ## 7. Agent 执行流程
 
@@ -102,18 +103,23 @@ npm start
   → 抓取一个网址并写入 data/pages/
 
 用户输入
+  → /web-fetch：Tui.runWebFetch()
+  → AppRuntime.webFetch()
+  → 返回网页正文，不生成采集结果
+
+用户输入
   → 自然语言：Tui.runAgent()
   → AppRuntime.runAgent()
   → selectProvider() 读取 .env 或环境变量
   → getAppPresetRegistry().get("research")
   → AgentLoop(provider, tools, preset.plugins, preset.systemPrompt)
   → tool/call / tool/result 事件
-  → Tui 实时追加工具 trace
+  → 工具 trace 写入普通终端，或按 /details 状态收起
   → 最终回复
   → 本轮完成
 ```
 
-状态栏会从 `provider: auto` 更新为实际的 `bailian/qwen-plus`、`deepseek/deepseek-chat` 或 `demo/demo`。
+模型会从 `provider: auto` 更新为实际的 `bailian/qwen-plus`、`deepseek/deepseek-chat` 或 `demo/demo`。
 
 ## 8. Web Search 与 Trace
 
@@ -139,12 +145,12 @@ websearch/error
 ## 9. 状态模型
 
 ```ts
-summary: AnalysisSummary | null
-transcript: string[]
-input: string
-status: string
+sessions: SessionSummary[]
+reader?: readline.Interface
 busy: boolean
 closed: boolean
+detailsExpanded: boolean
+lastProcess: string[]
 providerLabel: string
 sessionPath: string
 ```
@@ -153,19 +159,17 @@ sessionPath: string
 
 退出时：
 
-- 关闭 raw mode
-- 暂停 stdin
-- 显示光标
-- 退出备用屏幕
-- 恢复终端
+- 关闭 readline
+- 恢复普通终端输入
+- 保留终端滚动缓冲区
 
 ## 11. 设计边界
 
 当前 TUI 不包含：
 
 - 流式模型 token 输出
-- 多窗口或鼠标交互
-- 命令历史持久化
+- 多窗口或 TUI 内部鼠标选择
+- 命令历史持久化（Agent Session 历史已支持）
 - Agent 任务取消（仅 Ctrl+C 退出）
 - 多 Session 切换
 

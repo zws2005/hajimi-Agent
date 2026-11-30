@@ -13,7 +13,7 @@ const result = await new AgentLoop({
   provider: new DemoCrawlerProvider(),
   tools: createCrawlerTools(),
   maxSteps: 4
-}).run("抓取豆瓣 Top250 第 1 页");
+}).run("抓取 https://example.com/article");
 
 console.log(result.output);
 console.log(result.steps);

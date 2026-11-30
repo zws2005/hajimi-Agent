@@ -2,7 +2,6 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fetchPage } from "./fetch";
 import {
-  doubanBooksSource,
   normalizeCrawlUrl,
   resolveCrawlSource,
   type ResolvedCrawlSource,
@@ -10,7 +9,6 @@ import {
   type CrawlSourceKind
 } from "./sources";
 import type { CommentRecord } from "./comment-types";
-import type { RawBookRecord } from "./types";
 import type { RawWebPageRecord } from "./web-page-types";
 
 export interface CrawlOptions {
@@ -181,10 +179,9 @@ function firstPagePreview(items: readonly unknown[]): { title?: string; preview?
   const first = items[0];
   if (!first || typeof first !== "object") return {};
   const record = first as Partial<RawWebPageRecord> &
-    Partial<RawBookRecord> &
     Partial<CommentRecord>;
   const previewSource =
-    record.content || record.description || record.authorInfo || "";
+    record.content || record.description || "";
   return {
     title: record.title || record.itemTitle,
     preview: previewSource ? previewSource.slice(0, 500) : undefined
@@ -196,11 +193,7 @@ async function collectResolvedSource(
   options: CrawlOptions
 ): Promise<CrawlResult<unknown>> {
   switch (resolved.kind) {
-    case "douban-books-top250":
-      return crawlSource(resolved.source, options);
     case "web-page":
-      return crawlSource(resolved.source, options);
-    case "douban-movie-comments":
       return crawlSource(resolved.source, options);
     case "jd-product-comments":
       return crawlSource(resolved.source, options);
@@ -239,10 +232,4 @@ export async function crawlUrl(
     sourceName: result.sourceName,
     preview: page.preview
   };
-}
-
-export async function crawlDoubanTop250(
-  options: CrawlOptions = {}
-): Promise<CrawlResult<RawBookRecord>> {
-  return crawlSource(doubanBooksSource, options);
 }

@@ -1,8 +1,5 @@
 node_modules/
 dist/
-__pycache__/
-*.py[cod]
-.venv/
 data/pages/
 data/agent-sessions/
 data/app-traces/

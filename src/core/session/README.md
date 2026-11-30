@@ -70,7 +70,7 @@ const session = new SessionLog({
 session.append({
   type: "turn/start",
   turnId: "turn-1",
-  input: "抓取 Top250 第一页"
+  input: "抓取 https://example.com/article"
 });
 ```
 

@@ -1,0 +1,8 @@
+{
+  "kind": "zws-agent.tool-memory",
+  "schemaVersion": 1,
+  "tool": "web_search",
+  "createdAt": "2026-11-30T02:05:48.000Z",
+  "updatedAt": "2026-11-30T02:05:48.000Z",
+  "entries": []
+}

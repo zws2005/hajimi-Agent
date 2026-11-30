@@ -15,7 +15,11 @@ export class DemoCrawlerProvider implements LlmProvider {
     return {
       content: "",
       toolCalls: [
-        { id: "demo-fetch-page-1", name: "fetch_top250_page", arguments: { page: 1 } }
+        {
+          id: "demo-crawl-url-1",
+          name: "crawl_url",
+          arguments: { url: "https://example.com", pages: 1 }
+        }
       ]
     };
   }

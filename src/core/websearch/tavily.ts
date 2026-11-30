@@ -1,14 +1,31 @@
-import type { SearchOptions, SearchProvider, SearchResponse, SearchResult } from "./types";
+import type {
+  SearchOptions,
+  SearchProvider,
+  SearchResponse,
+  SearchResult
+} from "./types";
 
 interface TavilyResult {
   title?: string;
   url?: string;
   content?: string;
+  raw_content?: string;
+  score?: number;
+  published_date?: string | null;
 }
 
 interface TavilyResponse {
   answer?: string;
   results?: TavilyResult[];
+}
+
+interface TavilyErrorResponse {
+  detail?: { error?: string } | string;
+}
+
+function errorMessage(payload: TavilyErrorResponse): string {
+  if (typeof payload.detail === "string") return payload.detail;
+  return payload.detail?.error ?? "";
 }
 
 export class TavilySearchProvider implements SearchProvider {
@@ -20,22 +37,35 @@ export class TavilySearchProvider implements SearchProvider {
     private readonly fetchImpl: typeof fetch = fetch
   ) {}
 
-  async search(query: string, options: SearchOptions = {}): Promise<SearchResponse> {
-    const limit = Math.max(1, Math.min(10, options.limit ?? 5));
+  async search(
+    query: string,
+    options: SearchOptions = {}
+  ): Promise<SearchResponse> {
+    const limit = Math.max(1, Math.min(20, options.limit ?? 5));
     const response = await this.fetchImpl(this.endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
-        api_key: this.apiKey,
         query,
         max_results: limit,
-        search_depth: "basic",
-        include_answer: true
+        search_depth: options.searchDepth ?? "basic",
+        topic: options.topic ?? "general",
+        include_answer: options.includeAnswer ?? true,
+        include_raw_content: options.includeContent ?? false,
+        ...(options.timeRange ? { time_range: options.timeRange } : {})
       }),
       signal: options.signal
     });
     if (!response.ok) {
-      throw new Error(`Tavily search HTTP ${response.status}`);
+      const detail = errorMessage(
+        (await response.json().catch(() => ({}))) as TavilyErrorResponse
+      );
+      throw new Error(
+        `Tavily search HTTP ${response.status}${detail ? `: ${detail}` : ""}`
+      );
     }
     const data = (await response.json()) as TavilyResponse;
     const results: SearchResult[] = (data.results ?? [])
@@ -44,7 +74,12 @@ export class TavilySearchProvider implements SearchProvider {
       .map((item) => ({
         title: item.title!,
         url: item.url!,
-        snippet: item.content ?? ""
+        snippet: item.content ?? "",
+        ...(item.raw_content ? { content: item.raw_content } : {}),
+        ...(item.published_date
+          ? { publishedDate: item.published_date }
+          : {}),
+        ...(typeof item.score === "number" ? { score: item.score } : {})
       }));
     return {
       query,

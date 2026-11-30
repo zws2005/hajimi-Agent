@@ -14,7 +14,7 @@ const response = await new DemoCrawlerProvider().complete({
 });
 
 console.log(response.toolCalls);
-// [{ id: 'demo-fetch-page-1', name: 'fetch_top250_page', arguments: { page: 1 } }]
+// [{ id: 'demo-crawl-url-1', name: 'crawl_url', arguments: { url: 'https://example.com', pages: 1 } }]
 ```
 
-它只发起只读的 `fetch_top250_page` 工具调用，不会修改 CSV 数据。
+它会发起一次示例 `crawl_url` 工具调用，用于验证 Agent 循环。

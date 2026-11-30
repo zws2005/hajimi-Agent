@@ -1,61 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import test from "node:test";
 import { commentsToCsv } from "../src/comment-csv";
-import { crawlUrl } from "../src/crawler";
 import {
-  parseDoubanMovieComments,
   parseDouyinCommentPayload,
   parseJdCommentDom,
   parseJdCommentPayload,
   parseMovieReviews,
   resolveCrawlSource
 } from "../src/sources";
-
-const DOUBAN_PAYLOAD = {
-  start: 0,
-  count: 2,
-  total: 100,
-  interests: [
-    {
-      id: "c-1",
-      comment: "经典电影，值得反复观看。",
-      create_time: "2026-11-20 10:00:00",
-      vote_count: 42,
-      rating: { value: 5, star_count: 5 },
-      user: { name: "影迷甲", loc: { name: "上海" } }
-    },
-    {
-      id: "c-2",
-      comment: "节奏很好。",
-      create_time: "2026-11-21 11:00:00",
-      vote_count: 8,
-      rating: { value: 4, star_count: 4 },
-      user: { name: "影迷乙", loc: { name: "北京" } }
-    }
-  ]
-};
-
-test("parses and serializes Douban movie comments", () => {
-  const comments = parseDoubanMovieComments(
-    DOUBAN_PAYLOAD,
-    "1292052",
-    "https://movie.douban.com/subject/1292052/",
-    "2026-11-23T00:00:00.000Z",
-    "肖申克的救赎"
-  );
-  assert.equal(comments.length, 2);
-  assert.equal(comments[0]?.author, "影迷甲");
-  assert.equal(comments[0]?.rating, 5);
-  assert.equal(comments[0]?.location, "上海");
-
-  const csv = commentsToCsv(comments);
-  assert.match(csv, /^\ufeffsource,item_id/);
-  assert.match(csv, /douban-movie/);
-  assert.match(csv, /经典电影/);
-});
 
 test("parses JD JSONP and rendered DOM comment records", () => {
   const payload = {
@@ -87,6 +39,7 @@ test("parses JD JSONP and rendered DOM comment records", () => {
   assert.equal(comments.length, 1);
   assert.equal(comments[0]?.content, "商品很好用，物流也快。");
   assert.equal(comments[0]?.likes, 12);
+  assert.match(commentsToCsv(comments), /jd-product/);
 
   const domComments = parseJdCommentDom(
     `<div id="itemName">测试商品</div>
@@ -133,7 +86,7 @@ test("parses Douyin comment payload", () => {
   assert.equal(comments[0]?.location, "浙江");
 });
 
-test("parses JSON-LD movie reviews from other review sites", () => {
+test("parses JSON-LD movie reviews from supported review sites", () => {
   const html = `<html><head>
     <meta property="og:title" content="Example Movie">
     <script type="application/ld+json">
@@ -163,10 +116,6 @@ test("routes supported content sites to specialized adapters", () => {
     "douyin-video-comments"
   );
   assert.equal(
-    resolveCrawlSource("https://movie.douban.com/subject/1292052/").kind,
-    "douban-movie-comments"
-  );
-  assert.equal(
     resolveCrawlSource("https://letterboxd.com/film/example/reviews/").kind,
     "movie-review-page"
   );
@@ -174,45 +123,4 @@ test("routes supported content sites to specialized adapters", () => {
     resolveCrawlSource("https://example.com/article").kind,
     "web-page"
   );
-});
-
-test("crawls and writes paginated Douban movie comments through the registry", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "zws-agent-comments-"));
-  const originalFetch = globalThis.fetch;
-  let commentRequests = 0;
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    if (url.includes("/j/subject_abstract")) {
-      return new Response(
-        JSON.stringify({ subject: { title: "肖申克的救赎" } }),
-        { status: 200 }
-      );
-    }
-    commentRequests += 1;
-    return new Response(
-      JSON.stringify({
-        ...DOUBAN_PAYLOAD,
-        interests: commentRequests === 1 ? DOUBAN_PAYLOAD.interests : []
-      }),
-      { status: 200 }
-    );
-  };
-
-  try {
-    const outputPath = path.join(directory, "douban-comments.csv");
-    const result = await crawlUrl(
-      "https://movie.douban.com/subject/1292052/",
-      { pages: 3, pageSize: 20, delayMs: 0, outputPath }
-    );
-    assert.equal(result.kind, "douban-movie-comments");
-    assert.equal(result.title, "肖申克的救赎");
-    assert.equal(result.rowCount, 2);
-    assert.equal(commentRequests, 2);
-    const csv = await readFile(outputPath, "utf8");
-    assert.match(csv, /肖申克的救赎/);
-    assert.match(csv, /节奏很好/);
-  } finally {
-    globalThis.fetch = originalFetch;
-    await rm(directory, { recursive: true, force: true });
-  }
 });

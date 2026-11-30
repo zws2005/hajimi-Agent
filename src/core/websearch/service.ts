@@ -1,14 +1,25 @@
 import { BingSearchProvider } from "./bing";
+import { DeepSeekSearchProvider } from "./deepseek";
 import { DuckDuckGoSearchProvider } from "./duckduckgo";
 import { TavilySearchProvider } from "./tavily";
 import type { SearchOptions, SearchProvider, SearchResponse } from "./types";
 
 export function createSearchProvider(env: NodeJS.ProcessEnv = process.env): SearchProvider {
-  const forced = env.WEB_SEARCH_PROVIDER?.toLowerCase();
+  const forced = env.WEB_SEARCH_PROVIDER?.trim().toLowerCase();
   if (forced === "duckduckgo" || forced === "ddg") return new DuckDuckGoSearchProvider();
   if (forced === "tavily") {
     if (!env.TAVILY_API_KEY) throw new Error("缺少 TAVILY_API_KEY");
-    return new TavilySearchProvider(env.TAVILY_API_KEY);
+    return new TavilySearchProvider(
+      env.TAVILY_API_KEY,
+      env.TAVILY_SEARCH_ENDPOINT
+    );
+  }
+  if (forced === "deepseek") {
+    if (!env.DEEPSEEK_API_KEY) throw new Error("缺少 DEEPSEEK_API_KEY");
+    return new DeepSeekSearchProvider(
+      env.DEEPSEEK_API_KEY,
+      env.DEEPSEEK_SEARCH_ENDPOINT
+    );
   }
   if (forced === "bing") return new BingSearchProvider();
   if (env.TAVILY_API_KEY) return new TavilySearchProvider(env.TAVILY_API_KEY);
@@ -27,7 +38,7 @@ export class WebSearchService {
     if (!cleaned) throw new Error("搜索关键词不能为空");
     return this.provider.search(cleaned, {
       ...options,
-      limit: Math.max(1, Math.min(10, options.limit ?? 5))
+      limit: Math.max(1, Math.min(50, options.limit ?? 5))
     });
   }
 }

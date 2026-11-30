@@ -26,7 +26,7 @@ const loop = new AgentLoop({
   maxSteps: 4
 });
 
-const result = await loop.run("抓取豆瓣 Top250 第 1 页并总结");
+const result = await loop.run("抓取 https://example.com/article 并总结");
 console.log(result.output);
 console.log(result.logPath);
 ```

@@ -2,6 +2,11 @@ export interface SearchResult {
   title: string;
   url: string;
   snippet: string;
+  summary?: string;
+  content?: string;
+  siteName?: string;
+  publishedDate?: string;
+  score?: number;
 }
 
 export interface SearchResponse {
@@ -13,6 +18,11 @@ export interface SearchResponse {
 
 export interface SearchOptions {
   limit?: number;
+  searchDepth?: "advanced" | "basic" | "fast" | "ultra-fast";
+  topic?: "general" | "news" | "finance";
+  timeRange?: "day" | "week" | "month" | "year";
+  includeAnswer?: boolean;
+  includeContent?: boolean;
   signal?: AbortSignal;
 }
 

@@ -25,12 +25,13 @@ export interface AgentRunResult {
 }
 
 const DEFAULT_SYSTEM_PROMPT = `你是一个网页爬虫 Agent。
-你可以调用工具完成网页抓取、CSV 读取和数据分析。
+你可以调用工具读取网页内容，或将单网址采集结果保存到 data/pages/。
 规则：
 1. 只根据工具返回的事实回答，不要编造抓取结果。
-2. 需要网页数据时先调用工具。
-3. 工具失败时说明失败原因，不要假装成功。
-4. 任务完成后用中文给出简洁总结。`;
+2. 只读阅读网页时使用 web_fetch；需要保存结果时使用 crawl_url。
+3. 需要网页数据时先调用工具。
+4. 工具失败时说明失败原因，不要假装成功。
+5. 任务完成后用中文给出简洁总结。`;
 
 export class AgentLoop {
   private readonly provider: LlmProvider;

@@ -3,7 +3,6 @@ import path from "node:path";
 export interface AppConfig {
   projectRoot: string;
   dataDir: string;
-  analysisDir: string;
   sessionDir: string;
   traceDir: string;
   deepSeekApiKey?: string;
@@ -20,7 +19,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     projectRoot,
     dataDir,
-    analysisDir: path.join(projectRoot, "analysis"),
     sessionDir: path.join(dataDir, "agent-sessions"),
     traceDir: path.join(dataDir, "app-traces"),
     deepSeekApiKey: env.DEEPSEEK_API_KEY,

@@ -1,0 +1,53 @@
+import { normalizeCrawlUrl } from "../../sources";
+import { DeepSeekWebFetchProvider } from "./deepseek";
+import { HttpWebFetchProvider } from "./http";
+import { TavilyWebFetchProvider } from "./tavily";
+import type {
+  WebFetchOptions,
+  WebFetchProvider,
+  WebFetchResult
+} from "./types";
+
+export function createWebFetchProvider(
+  env: NodeJS.ProcessEnv = process.env
+): WebFetchProvider {
+  const configured = env.WEB_FETCH_PROVIDER?.trim().toLowerCase();
+  if (!configured || configured === "http") return new HttpWebFetchProvider();
+  if (configured === "tavily") {
+    if (!env.TAVILY_API_KEY) throw new Error("缺少 TAVILY_API_KEY");
+    return new TavilyWebFetchProvider(
+      env.TAVILY_API_KEY,
+      env.TAVILY_EXTRACT_ENDPOINT
+    );
+  }
+  if (configured === "deepseek") {
+    if (!env.DEEPSEEK_API_KEY) throw new Error("缺少 DEEPSEEK_API_KEY");
+    return new DeepSeekWebFetchProvider(
+      env.DEEPSEEK_API_KEY,
+      env.DEEPSEEK_FETCH_ENDPOINT
+    );
+  }
+  throw new Error(`未知 Web Fetch Provider: ${configured}`);
+}
+
+export class WebFetchService {
+  constructor(
+    private readonly provider: WebFetchProvider = createWebFetchProvider()
+  ) {}
+
+  get name(): string {
+    return this.provider.name;
+  }
+
+  async fetch(
+    rawUrl: string,
+    options: WebFetchOptions = {}
+  ): Promise<WebFetchResult> {
+    const url = normalizeCrawlUrl(rawUrl);
+    const maxChars = Math.min(
+      200_000,
+      Math.max(1_000, Math.trunc(options.maxChars ?? 20_000))
+    );
+    return this.provider.fetch(url, { ...options, maxChars });
+  }
+}
