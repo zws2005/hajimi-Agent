@@ -90,10 +90,9 @@ npm start
 
 TUI 中的自然语言任务会保留对话上下文，可以直接追问上一个任务；
 输入 `/new` 清空上下文开始新对话。取消或失败的任务不会写入上下文。
-TUI 默认按 `.env` 中的 Key 自动选择 Provider。按 `Ctrl+G`（VS Code 终端可用）、
-点击顶部的 `[ 模型: … ]` 按钮，或输入 `/provider` 会打开界面内的 Provider 选择列表，
-点击某一行或按上下键选中后回车切换；`/provider deepseek` 可直接指定，
-`/provider auto` 恢复自动选择。
+TUI 默认按 `.env` 中的 Key 自动选择 Provider。点击顶部的 `[ 模型: … ]` 按钮，
+或输入 `/provider` 会打开界面内的 Provider 选择列表，点击某一行即可切换；
+`/provider deepseek` 可直接指定，`/provider auto` 恢复自动选择。
 
 界面进入终端备用屏幕并占满整个窗口：顶部显示标题和模型，中间为可滚动内容区，
 底部固定状态行和三行输入框。输出按终端宽度自动换行，退出时恢复原终端内容。
@@ -111,8 +110,7 @@ TUI 默认按 `.env` 中的 Key 自动选择 Provider。按 `Ctrl+G`（VS Code �
 ```
 
 支持左右移动、Backspace/Delete、Home/End、上下键命令历史、`Ctrl+U` 清空当前行、
-`Ctrl+L` 清空内容区、`Ctrl+G` 或点击顶部模型按钮打开 Provider 选择列表
-（部分终端也可用 `Ctrl+P`）、
+`Ctrl+L` 清空内容区、点击顶部 `[ 模型: … ]` 按钮打开 Provider 选择列表、
 `PageUp`/`PageDown` 滚动内容区和 `Esc` 清空当前输入；
 运行中 `Ctrl+C` 取消任务，空闲时 `Ctrl+C`/`Ctrl+D` 退出。
 

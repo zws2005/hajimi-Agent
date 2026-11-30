@@ -22,7 +22,6 @@ const HELP = [
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
-  "Ctrl+G / Ctrl+P     打开 Provider 选择列表",
   "点击顶部 [ 模型 ]   打开列表并点击对应行切换"
 ];
 
@@ -34,6 +33,7 @@ const COMMANDS = new Set([
 const ANSI = {
   reset: "\x1b[0m",
   cyan: "\x1b[36m",
+  reverse: "\x1b[7m",
   dim: "\x1b[2m"
 };
 
@@ -304,15 +304,14 @@ export class Tui {
     const left = "─ zws-Agent ";
     const button = truncateToWidth(
       `[ 模型: ${this.providerSummary()} ▾ ]`,
-      Math.max(0, columns - displayWidth(left) - 4),
+      Math.max(0, columns - displayWidth(left) - 2),
       true
     );
-    const right = ` ${button} ─`;
     const fill = Math.max(
       0,
-      columns - displayWidth(left) - displayWidth(right)
+      columns - displayWidth(left) - displayWidth(button) - 2
     );
-    return `${ANSI.cyan}${left}${ANSI.reset}${ANSI.dim}${"─".repeat(fill)}${ANSI.cyan}${button}${ANSI.reset}${ANSI.dim} ─${ANSI.reset}`;
+    return `${ANSI.cyan}${left}${ANSI.reset}${ANSI.reverse}${ANSI.cyan}${button}${ANSI.reset}${ANSI.dim} ${"─".repeat(fill)} ${ANSI.reset}`;
   }
 
   private statusLine(columns: number): string {
@@ -402,9 +401,9 @@ export class Tui {
       this.providerMenuIndex >= 0
         ? [" ↑/↓ 或点击选择 · Enter 确认 · Esc 取消 "]
         : [
-            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · Ctrl+G/点击 模型 · ${provider} `,
-            ` Enter 发送 · /help · 过程:${details} · Ctrl+G/点击 模型 · ${provider} `,
-            ` Enter 发送 · Ctrl+G/点击 模型 · ${provider} `,
+            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · 点击 模型 · ${provider} `,
+            ` Enter 发送 · /help · 过程:${details} · 点击 模型 · ${provider} `,
+            ` Enter 发送 · 点击 模型 · ${provider} `,
             ` Enter 发送 · 过程:${details} `,
             " Enter "
           ];
@@ -576,10 +575,6 @@ export class Tui {
     }
   }
 
-  private isProviderShortcut(key: readline.Key): boolean {
-    return Boolean(key.ctrl) && (key.name === "g" || key.name === "p");
-  }
-
   private readonly handleKeypress = (
     text: string | undefined,
     key: readline.Key
@@ -600,11 +595,6 @@ export class Tui {
       return;
     }
     if (this.providerMenuIndex >= 0) {
-      if (this.isProviderShortcut(key)) {
-        this.providerMenuIndex = -1;
-        this.render();
-        return;
-      }
       if (key.name === "up") {
         this.providerMenuIndex =
           (this.providerMenuIndex - 1 + this.providerNames.length) %
@@ -637,10 +627,6 @@ export class Tui {
       return;
     }
     if (this.busy) return;
-    if (this.isProviderShortcut(key)) {
-      this.openProviderMenu();
-      return;
-    }
     if (key.name === "return" || key.name === "enter") {
       void this.submitInput();
       return;
@@ -764,7 +750,7 @@ export class Tui {
     } else {
       this.print("暂无历史 Agent 会话。");
     }
-    this.print("点击顶部 [ 模型 ]、按 Ctrl+G 或输入 /provider 切换模型；输入 /help 查看命令。");
+    this.print("点击顶部 [ 模型: … ] 按钮或输入 /provider 切换模型；输入 /help 查看命令。");
     this.print(separator());
   }
 
