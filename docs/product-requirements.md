@@ -14,6 +14,7 @@
 - 支持普通终端自由滚动和过程展开/收起。
 - 支持历史 Agent 会话浏览。
 - 支持 LLM 通过 `crawl_url` 工具执行采集。
+- 支持联网搜索，并在搜索后读取正文核实来源再作答。
 - 新增站点时不修改 Agent Loop。
 
 ## 3. 功能需求
@@ -58,6 +59,7 @@
 | FR-21B | Web Fetch 支持可替换 Provider 和独立 Plugin | 已实现 |
 | FR-21C | Web Search 支持 Tavily 和 DeepSeek Tools Search | 已实现 |
 | FR-21D | Web Fetch 支持 Tavily Extract 和 DeepSeek Tools Fetch | 已实现 |
+| FR-21E | 研究型 Agent 搜索后读取正文核实来源再作答 | 已实现 |
 | FR-22 | Demo、百炼和 DeepSeek Provider | 已实现 |
 
 ### 3.4 输出

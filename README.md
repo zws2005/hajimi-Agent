@@ -13,7 +13,8 @@
 - 单网址采集：一次任务只处理一个网址，输出独立文件。
 - 只读 web-fetch：读取单个网址正文并返回终端，不生成 `data/pages/` 采集结果。
 - 来源注册表：按域名和 URL 自动选择适配器，新增站点不需要修改 Agent Loop。
-- Agent 工具：LLM 可通过 `web_fetch` 阅读网页，通过 `crawl_url` 保存采集结果。
+- Agent 工具：LLM 可通过 `web_search` 检索互联网，通过 `web_fetch` 阅读网页，通过 `crawl_url` 保存采集结果。
+- 联网研究：搜索后自动打开最相关的页面核实正文，再给出带来源链接的结论，避免只依据搜索摘要作答。
 - 持久化历史：保存 Agent Session 和运行 trace，并在 TUI 中浏览。
 - 普通终端滚动：不进入备用屏幕，可使用鼠标滚轮、滚动条和终端快捷键自由滚动。
 - 过程折叠：`/details` 展开或收起工具调用与抓取进度。
@@ -66,14 +67,22 @@ npm start
 /crawl <网址>      指定网址采集
 /crawl <网址> --pages 5
 /web-fetch <网址>  只读读取网页正文
+/web-fetch <网址> --max-chars 8000  限制返回正文长度
+/sites             查看内置内容适配器
 /history           查看历史 Agent 会话
 /history 1         加载最近一次会话
 /details           展开或收起输出过程
 /details show      重放最近一次过程
 /search <关键词>   联网搜索
-/trace             查看运行 trace
+/trace             查看最新 trace
+/session           显示当前或最近一次会话路径
+/clear             清空终端屏幕，历史日志不删除
+/help              显示帮助
 /quit              退出
 ```
+
+任务运行中按 `Ctrl+C` 可取消；底部状态行显示当前步骤和已耗时，
+状态栏显示当前 provider/model。
 
 输出直接写入普通终端滚动缓冲区，因此可以用鼠标滚轮和终端自带滚动功能查看完整记录。
 
@@ -85,7 +94,8 @@ npm start
 ╰─ Enter 发送 · /help 帮助 · 过程:展开 ─────╯
 ```
 
-支持左右移动、Backspace/Delete、Home/End、上下键命令历史和 `Esc` 清空当前输入。
+支持左右移动、Backspace/Delete、Home/End、上下键命令历史、`Ctrl+U` 清空当前行、
+`Ctrl+L` 清屏和 `Esc` 清空当前输入；运行中 `Ctrl+C` 取消任务，空闲时 `Ctrl+C`/`Ctrl+D` 退出。
 
 ## 命令行采集
 
@@ -235,7 +245,14 @@ npm run agent -- "抓取 https://example.com/article 并总结正文"
 
 export DEEPSEEK_API_KEY="..."
 npm run agent -- --provider deepseek "抓取 https://example.com/article"
+
+# 使用联网研究预设（搜索 + 读取正文核实）
+npm run agent -- --preset research "查一下 Node.js 当前 LTS 版本"
 ```
+
+TUI 的 Agent 默认使用「联网研究」预设；`npm run agent` 默认 `crawler`，
+需要联网研究时显式传入 `--preset research`。研究预设会先调用 `web_search`，
+再至少调用一次 `web_fetch` 读取最相关链接的正文，核实后才作答。
 
 环境变量模板见 `.env.example`。
 
