@@ -45,7 +45,7 @@
 | FR-14 | `/trace` 查看运行 trace | 已实现 |
 | FR-15 | `/search` 执行 Web Search | 已实现 |
 | FR-15A | 连续对话上下文，`/new` 清空并开始新对话 | 已实现 |
-| FR-15B | TUI 通过 `Ctrl+G` 或 `/provider` 打开列表并手动切换 LLM Provider | 已实现 |
+| FR-15B | TUI 通过点击顶部模型按钮、`Ctrl+G` 或 `/provider` 打开列表并手动切换 LLM Provider | 已实现 |
 
 ### 3.3 Agent Core
 

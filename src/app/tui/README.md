@@ -31,7 +31,7 @@ npm start
 - `/sites`：查看评论和通用网页适配器。
 - `/history`：列出最近 20 个 Agent 会话。
 - `/history <编号>`：加载指定会话；`/history latest` 加载最近一次。
-- `/provider`：打开 Provider 选择列表，用上下键选择和回车确认。
+- `/provider`：打开 Provider 选择列表，用上下键或鼠标点击选择并确认。
 - `/provider deepseek`：直接指定 Provider（`auto`/`bailian`/`deepseek`/`demo`）。
 - `Ctrl+G`：随时打开 Provider 选择列表（VS Code 终端请用这个）。
 - `/details`：切换输出过程展开/收起。
@@ -46,6 +46,8 @@ npm start
 - 左右键 / Home / End：移动输入光标。
 - 上下键：浏览本次终端运行中的命令历史。
 - `PageUp` / `PageDown` 或鼠标滚轮：滚动内容区查看历史输出。
+- 点击顶部 `[ 模型: … ]` 按钮：打开或关闭 Provider 选择列表；
+  点击列表中的某一行直接切换，再次点击顶部按钮或按 `Esc` 取消。
 - `Ctrl+G`：打开 Provider 选择列表（上下键选择，回车确认，Esc 取消）；
   `Ctrl+P` 在未被 VS Code 等宿主截获的终端中同样有效。
 - `Shift` + 拖动：在启用滚轮上报后选中并复制文本。

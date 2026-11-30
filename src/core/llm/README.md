@@ -114,8 +114,9 @@ DASHSCOPE_MODEL=qwen-plus
 3. 存在 `DEEPSEEK_API_KEY` 时选择 `deepseek`
 4. 否则使用 `demo`
 
-TUI 中按 `Ctrl+G`（或 `Ctrl+P`）或输入 `/provider` 可打开 Provider 选择列表，
-查看各 Provider 的 Key 配置情况并用上下键切换；`/provider deepseek`
+TUI 中点击顶部 `[ 模型: … ]` 按钮、按 `Ctrl+G`（或 `Ctrl+P`）或输入 `/provider`
+可打开 Provider 选择列表，查看各 Provider 的 Key 配置情况；
+点击列表行或按上下键加回车切换；`/provider deepseek`
 可直接指定，`/provider auto` 恢复自动选择。
 
 ```bash

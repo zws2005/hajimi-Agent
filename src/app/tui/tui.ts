@@ -22,7 +22,8 @@ const HELP = [
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
-  "Ctrl+G / Ctrl+P     打开 Provider 选择列表"
+  "Ctrl+G / Ctrl+P     打开 Provider 选择列表",
+  "点击顶部 [ 模型 ]   打开列表并点击对应行切换"
 ];
 
 const COMMANDS = new Set([
@@ -150,6 +151,7 @@ export class Tui {
   private providerOverride = "";
   private readonly providerNames: readonly string[] = ["auto", "bailian", "deepseek", "demo"];
   private providerMenuIndex = -1;
+  private providerMenuFirstRow = 0;
   private sessionPath = "";
   private conversation: ChatMessage[] = [];
   private inputChars: string[] = [];
@@ -300,22 +302,23 @@ export class Tui {
 
   private headerLine(columns: number): string {
     const left = "─ zws-Agent ";
-    const right = ` ${truncateToWidth(
-      this.providerSummary(),
+    const button = truncateToWidth(
+      `[ 模型: ${this.providerSummary()} ▾ ]`,
       Math.max(0, columns - displayWidth(left) - 4),
       true
-    )} ─`;
+    );
+    const right = ` ${button} ─`;
     const fill = Math.max(
       0,
       columns - displayWidth(left) - displayWidth(right)
     );
-    return `${ANSI.cyan}${left}${ANSI.reset}${ANSI.dim}${"─".repeat(fill)}${right}${ANSI.reset}`;
+    return `${ANSI.cyan}${left}${ANSI.reset}${ANSI.dim}${"─".repeat(fill)}${ANSI.cyan}${button}${ANSI.reset}${ANSI.dim} ─${ANSI.reset}`;
   }
 
   private statusLine(columns: number): string {
     let text: string;
     if (this.providerMenuIndex >= 0) {
-      text = " 选择 Provider · ↑/↓ 移动 · Enter 确认 · Esc 取消";
+      text = " 选择 Provider · ↑/↓ 或点击 · Enter 确认 · Esc 取消";
     } else if (this.busy) {
       const seconds = Math.floor((Date.now() - this.operationStartedAt) / 1000);
       text = ` [进行中] ${this.operationLabel} · ${seconds}s · Ctrl+C 取消`;
@@ -397,11 +400,11 @@ export class Tui {
     const provider = this.providerSummary();
     const candidates =
       this.providerMenuIndex >= 0
-        ? [" ↑/↓ 选择 · Enter 确认 · Esc 取消 "]
+        ? [" ↑/↓ 或点击选择 · Enter 确认 · Esc 取消 "]
         : [
-            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · Ctrl+G 模型 · ${provider} `,
-            ` Enter 发送 · /help · 过程:${details} · Ctrl+G 模型 · ${provider} `,
-            ` Enter 发送 · Ctrl+G 模型 · ${provider} `,
+            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · Ctrl+G/点击 模型 · ${provider} `,
+            ` Enter 发送 · /help · 过程:${details} · Ctrl+G/点击 模型 · ${provider} `,
+            ` Enter 发送 · Ctrl+G/点击 模型 · ${provider} `,
             ` Enter 发送 · 过程:${details} `,
             " Enter "
           ];
@@ -466,7 +469,7 @@ export class Tui {
       4,
       columns - displayWidth(prefix) - displayWidth(suffix)
     );
-    const hint = truncateToWidth("↑/↓ 选择，Enter 确认，Esc 取消", available);
+    const hint = truncateToWidth("↑/↓ 或点击选择，Enter 确认，Esc 取消", available);
     const padding = " ".repeat(
       Math.max(0, available - displayWidth(hint))
     );
@@ -489,15 +492,17 @@ export class Tui {
       demo: "离线演示 · 无需 Key"
     };
     const block = ["", "  选择 LLM Provider", ""];
+    const firstProviderRow = block.length;
     for (const [index, name] of this.providerNames.entries()) {
       const marker = index === this.providerMenuIndex ? ">" : " ";
       const active = name === current ? "  ← 当前" : "";
       block.push(
-        `  ${marker} ${name.padEnd(9)} ${descriptions[name] ?? ""}${active}`
+        `  ${marker} [ ${name.padEnd(9)} ] ${descriptions[name] ?? ""}${active}`
       );
     }
-    block.push("", "  ↑/↓ 选择 · Enter 确认 · Esc 取消");
+    block.push("", "  ↑/↓ 或点击选择 · Enter 确认 · Esc 取消");
     const top = Math.max(0, Math.floor((height - block.length) / 2));
+    this.providerMenuFirstRow = HEADER_ROWS + 1 + top + firstProviderRow;
     const rows = Array.from({ length: top }, () => "");
     rows.push(...block);
     while (rows.length < height) rows.push("");
@@ -532,9 +537,13 @@ export class Tui {
       const rest = this.mouseBuffer.slice(start);
       const match = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(rest);
       if (match) {
-        const button = Number(match[1]) & ~(4 | 8 | 16);
+        const rawButton = Number(match[1]);
+        const button = rawButton & ~(4 | 8 | 16);
         if (button === 64) this.scrollBy(WHEEL_STEP);
         else if (button === 65) this.scrollBy(-WHEEL_STEP);
+        else if (match[4] === "M" && rawButton === 0) {
+          this.handleClick(Number(match[3]));
+        }
         this.mouseBuffer = rest.slice(match[0].length);
         continue;
       }
@@ -546,6 +555,26 @@ export class Tui {
     }
     if (passthrough) this.keyStream?.write(passthrough);
   };
+
+  private handleClick(row: number): void {
+    if (this.providerMenuIndex >= 0) {
+      if (row === 1) {
+        this.providerMenuIndex = -1;
+        this.render();
+        return;
+      }
+      const index = row - this.providerMenuFirstRow;
+      if (index >= 0 && index < this.providerNames.length) {
+        this.providerMenuIndex = index;
+        this.applyProviderMenu();
+      }
+      return;
+    }
+    if (this.busy) return;
+    if (row === 1 || row === this.terminalHeight()) {
+      this.openProviderMenu();
+    }
+  }
 
   private isProviderShortcut(key: readline.Key): boolean {
     return Boolean(key.ctrl) && (key.name === "g" || key.name === "p");
@@ -735,7 +764,7 @@ export class Tui {
     } else {
       this.print("暂无历史 Agent 会话。");
     }
-    this.print("输入 /provider 或按 Ctrl+G 选择模型；输入 /help 查看命令。");
+    this.print("点击顶部 [ 模型 ]、按 Ctrl+G 或输入 /provider 切换模型；输入 /help 查看命令。");
     this.print(separator());
   }
 

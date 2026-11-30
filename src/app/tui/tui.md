@@ -70,6 +70,8 @@ npm start
 
 TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局；
 内容超过会话区高度时，可用 `PageUp`/`PageDown` 或鼠标滚轮滚动。
+顶部标题栏的 `[ 模型: … ]` 是可点击按钮：点击打开 Provider 选择列表，
+点击列表中的某一行立即切换，再次点击标题栏或按 `Esc` 关闭。
 退出时关闭鼠标上报并恢复原来的终端内容。
 
 ## 6. 输入与命令
@@ -95,7 +97,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 
 `Esc` 清空输入，左右键/Home/End 移动光标，上下键浏览命令历史，
 `PageUp`/`PageDown` 或鼠标滚轮滚动内容区，`Ctrl+L` 清空内容区，
-`Ctrl+G` 打开 Provider 选择列表（上下键选择、回车确认、Esc 取消；`Ctrl+P` 亦可），
+`Ctrl+G` 打开 Provider 选择列表（上下键或鼠标点击选择、回车确认、Esc 取消；`Ctrl+P` 亦可），
 `Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
 
 ## 7. Agent 执行流程
@@ -158,6 +160,7 @@ lastProcess: string[]
 providerLabel: string
 providerOverride: string  // /provider 手动指定的名称，空为自动
 providerMenuIndex: number // Provider 选择列表的选中项，-1 为关闭
+providerMenuFirstRow: number // 选择列表第一行在屏幕上的行号，用于鼠标点击命中
 sessionPath: string
 logicalLines: string[]   // 未换行的输出
 contentLines: string[]   // 按当前宽度换行后的输出
