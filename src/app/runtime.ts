@@ -164,7 +164,7 @@ export class AppRuntime {
     const model =
       providerOptions.model ??
       (provider.name === "bailian"
-        ? process.env.DASHSCOPE_MODEL ?? process.env.BAILIAN_MODEL ?? "qwen-plus"
+        ? process.env.DASHSCOPE_MODEL ?? process.env.BAILIAN_MODEL ?? "qwen4-max"
         : provider.name === "deepseek"
           ? process.env.DEEPSEEK_MODEL ?? "deepseek-chat"
           : "demo");
