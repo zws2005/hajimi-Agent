@@ -41,6 +41,7 @@ const MAX_WRAPPED_LINES = 40_000;
 const WHEEL_STEP = 3;
 const HEADER_ROWS = 2;
 const FOOTER_ROWS = 4;
+const READY_PREFIX = "zws-Agent 已就绪  ";
 
 function extractUrl(value: string): string | undefined {
   const embedded = value.match(/https?:\/\/[^\s<>"']+/i)?.[0];
@@ -716,7 +717,7 @@ export class Tui {
   }
 
   private printHeader(): void {
-    this.print(`zws-Agent 已就绪  ${this.providerLabel}`);
+    this.print(`${READY_PREFIX}${this.providerLabel}`);
     this.print("全屏界面：PageUp/PageDown 或鼠标滚轮浏览历史，Shift+拖动可选中文本。");
     this.print("输出过程默认展开；输入 /details 可收起或重新展开。");
     this.print(separator());
@@ -732,6 +733,17 @@ export class Tui {
     }
     this.print("输入 /provider 或按 Ctrl+P 选择模型；输入 /help 查看命令。");
     this.print(separator());
+  }
+
+  private updateReadyLine(): void {
+    const text = `${READY_PREFIX}${this.providerLabel}`;
+    for (let index = this.logicalLines.length - 1; index >= 0; index -= 1) {
+      if (!this.logicalLines[index].startsWith(READY_PREFIX)) continue;
+      if (this.logicalLines[index] === text) return;
+      this.logicalLines[index] = text;
+      this.rewrap(this.terminalWidth());
+      return;
+    }
   }
 
   private async refreshSessions(): Promise<void> {
@@ -984,6 +996,7 @@ export class Tui {
     if (name === "auto") {
       this.providerOverride = "";
       this.providerLabel = "provider: auto";
+      this.updateReadyLine();
       this.print("已恢复自动选择：优先百炼，其次 DeepSeek，最后 demo。");
       return;
     }
@@ -995,6 +1008,7 @@ export class Tui {
           : "";
     this.providerOverride = name;
     this.providerLabel = `provider: ${name}`;
+    this.updateReadyLine();
     this.print(`已切换 Provider: ${name}，下一条自然语言任务生效。`);
     if (missing) {
       this.print(`提示: 未检测到 ${missing}，运行任务时会失败，可用 /provider auto 恢复自动选择。`);
@@ -1150,6 +1164,7 @@ export class Tui {
       );
       this.conversation = result.messages;
       this.providerLabel = `${result.provider}/${result.model}`;
+      this.updateReadyLine();
       this.sessionPath = result.sessionPath;
       this.printProcessSummary();
       this.print("");
