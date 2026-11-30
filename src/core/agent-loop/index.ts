@@ -67,6 +67,7 @@ export class AgentLoop {
     session.append({ type: "turn/start", turnId, input });
     session.append({ type: "user/message", message: messages[1]! });
 
+    let persisted = false;
     try {
       await plugins.setup(this.plugins);
 
@@ -91,6 +92,7 @@ export class AgentLoop {
           session.append({ type: "turn/end", turnId, output: response.content, steps: step });
           await plugins.emit("after-turn", { output: response.content, steps: step });
           const logPath = await session.persist(this.sessionDirectory);
+          persisted = true;
           return { output: response.content, steps: step, session, logPath };
         }
 
@@ -101,6 +103,11 @@ export class AgentLoop {
       }
 
       throw new Error(`agent exceeded maximum steps: ${this.maxSteps}`);
+    } catch (error) {
+      if (!persisted) {
+        await session.persist(this.sessionDirectory).catch(() => undefined);
+      }
+      throw error;
     } finally {
       await plugins.dispose();
     }

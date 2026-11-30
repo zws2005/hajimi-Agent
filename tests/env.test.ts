@@ -17,3 +17,22 @@ EMPTY=
     EMPTY: ""
   });
 });
+
+test("strips inline comments while preserving quoted and hash values", () => {
+  assert.deepEqual(
+    parseEnvFile(`
+A=1 # note
+B="two words" # note
+C='quoted' # note
+D=abc#def
+E="a # b"
+`),
+    {
+      A: "1",
+      B: "two words",
+      C: "quoted",
+      D: "abc#def",
+      E: "a # b"
+    }
+  );
+});

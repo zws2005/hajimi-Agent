@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -59,6 +59,53 @@ test("agent loop runs model -> tool -> model and persists a session", async () =
         "turn/end"
       ]
     );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("persists the session when an agent run fails", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fail-test-"));
+  try {
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+    const provider: LlmProvider = {
+      name: "loop",
+      async complete() {
+        return {
+          content: "",
+          toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
+        };
+      }
+    };
+
+    await assert.rejects(
+      () =>
+        new AgentLoop({
+          provider,
+          tools,
+          maxSteps: 2,
+          sessionDirectory: directory
+        }).run("loop forever"),
+      /maximum steps/
+    );
+
+    const files = await readdir(directory);
+    assert.equal(files.length, 1);
+    const records = (await readFile(path.join(directory, files[0]!), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string });
+    assert.equal(records[0]?.type, "session/created");
+    assert.ok(records.some((record) => record.type === "tool/call"));
+    assert.ok(!records.some((record) => record.type === "turn/end"));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

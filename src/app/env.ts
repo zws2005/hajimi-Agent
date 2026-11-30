@@ -10,11 +10,12 @@ export function parseEnvFile(content: string): Record<string, string> {
     if (!match) continue;
     const key = match[1]!;
     let value = match[2]!.trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
+    if (value.startsWith('"') || value.startsWith("'")) {
+      const quote = value[0]!;
+      const closing = value.indexOf(quote, 1);
+      value = closing > 0 ? value.slice(1, closing) : value.slice(1);
+    } else {
+      value = value.replace(/\s+#.*$/, "").trim();
     }
     values[key] = value;
   }

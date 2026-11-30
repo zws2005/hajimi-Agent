@@ -4,6 +4,7 @@ import {
   BingSearchProvider,
   DeepSeekSearchProvider,
   TavilySearchProvider,
+  WebSearchService,
   createSearchProvider
 } from "../src/core/websearch";
 
@@ -100,7 +101,7 @@ test("DeepSeek provider calls the tools search endpoint", async () => {
   assert.equal(response.results[0]?.score, 2.2);
 });
 
-test("search provider selection supports Tavily and DeepSeek keys", () => {
+test("search provider selection requires an explicit paid provider", () => {
   assert.equal(
     createSearchProvider({
       WEB_SEARCH_PROVIDER: "tavily",
@@ -119,4 +120,28 @@ test("search provider selection supports Tavily and DeepSeek keys", () => {
     () => createSearchProvider({ WEB_SEARCH_PROVIDER: "deepseek" }),
     /DEEPSEEK_API_KEY/
   );
+  assert.equal(
+    createSearchProvider({ TAVILY_API_KEY: "tvly-test" }).name,
+    "bing"
+  );
+  assert.throws(
+    () => createSearchProvider({ WEB_SEARCH_PROVIDER: "unknown" }),
+    /未知 Web Search Provider/
+  );
+});
+
+test("search service defers provider configuration errors until use", () => {
+  const savedProvider = process.env.WEB_SEARCH_PROVIDER;
+  const savedKey = process.env.TAVILY_API_KEY;
+  process.env.WEB_SEARCH_PROVIDER = "tavily";
+  process.env.TAVILY_API_KEY = "";
+  try {
+    const service = new WebSearchService();
+    assert.throws(() => service.name, /TAVILY_API_KEY/);
+  } finally {
+    if (savedProvider === undefined) delete process.env.WEB_SEARCH_PROVIDER;
+    else process.env.WEB_SEARCH_PROVIDER = savedProvider;
+    if (savedKey === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = savedKey;
+  }
 });

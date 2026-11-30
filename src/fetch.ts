@@ -38,6 +38,32 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+function charsetFromContentType(contentType: string): string {
+  return /charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1] ?? "";
+}
+
+function sniffMetaCharset(bytes: Uint8Array): string {
+  const head = Buffer.from(bytes.subarray(0, 4096)).toString("latin1");
+  return (
+    /<meta[^>]+charset\s*=\s*["']?([^"'\s/>;]+)/i.exec(head)?.[1] ?? ""
+  );
+}
+
+function decodeBody(bytes: Uint8Array, contentType: string): string {
+  const label =
+    charsetFromContentType(contentType) || sniffMetaCharset(bytes) || "utf-8";
+  const candidates =
+    label.toLowerCase() === "utf-8" ? ["utf-8"] : [label, "utf-8"];
+  for (const candidate of candidates) {
+    try {
+      return new TextDecoder(candidate).decode(bytes);
+    } catch {
+      // An unknown charset label falls back to UTF-8 below.
+    }
+  }
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
 export async function fetchPage(
   url: string,
   options: FetchPageOptions = {}
@@ -76,7 +102,9 @@ export async function fetchPage(
         }
         lastError = error;
       } else {
-        const html = await response.text();
+        const contentType = response.headers.get("content-type") ?? "";
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const html = decodeBody(bytes, contentType);
         if (!html.trim()) {
           throw new Error(`Empty response body while fetching ${url}`);
         }
@@ -84,7 +112,7 @@ export async function fetchPage(
           html,
           status: response.status,
           finalUrl: response.url || url,
-          contentType: response.headers.get("content-type") ?? ""
+          contentType
         };
       }
     } catch (error) {

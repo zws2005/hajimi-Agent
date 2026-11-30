@@ -106,6 +106,32 @@ test("parses JSON-LD movie reviews from supported review sites", () => {
   assert.equal(comments[0]?.itemTitle, "Example Movie");
 });
 
+test("neutralizes CSV formula prefixes in text fields", () => {
+  const csv = commentsToCsv([
+    {
+      source: "jd-product",
+      itemId: "1",
+      itemUrl: "https://item.jd.com/1.html",
+      itemTitle: "测试商品",
+      commentId: "c-1",
+      author: "=cmd",
+      content: '=HYPERLINK("http://evil")',
+      rating: -1,
+      createdAt: "",
+      location: "@SUM(1)",
+      likes: 0,
+      replyCount: null,
+      images: [],
+      extraJson: "{}",
+      fetchedAt: ""
+    }
+  ]);
+  assert.match(csv, /,'=cmd,/);
+  assert.match(csv, /"'=HYPERLINK\(""http:\/\/evil""\)"/);
+  assert.match(csv, /,'@SUM\(1\),/);
+  assert.match(csv, /,-1,/);
+});
+
 test("routes supported content sites to specialized adapters", () => {
   assert.equal(
     resolveCrawlSource("https://item.jd.com/100012043978.html").kind,

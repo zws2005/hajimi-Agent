@@ -31,12 +31,19 @@ export function createWebFetchProvider(
 }
 
 export class WebFetchService {
-  constructor(
-    private readonly provider: WebFetchProvider = createWebFetchProvider()
-  ) {}
+  private provider?: WebFetchProvider;
+
+  constructor(provider?: WebFetchProvider) {
+    this.provider = provider;
+  }
+
+  private currentProvider(): WebFetchProvider {
+    this.provider ??= createWebFetchProvider();
+    return this.provider;
+  }
 
   get name(): string {
-    return this.provider.name;
+    return this.currentProvider().name;
   }
 
   async fetch(
@@ -48,6 +55,6 @@ export class WebFetchService {
       200_000,
       Math.max(1_000, Math.trunc(options.maxChars ?? 20_000))
     );
-    return this.provider.fetch(url, { ...options, maxChars });
+    return this.currentProvider().fetch(url, { ...options, maxChars });
   }
 }

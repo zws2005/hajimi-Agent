@@ -1,4 +1,5 @@
 import readline from "node:readline";
+import { sanitizeTerminalText } from "../../normalize";
 import type { AppRuntime, SessionSummary } from "../runtime";
 
 const HELP = [
@@ -120,7 +121,7 @@ export class Tui {
 
   private print(text = ""): void {
     if (this.closed) return;
-    process.stdout.write(`${text}\n`);
+    process.stdout.write(`${sanitizeTerminalText(text)}\n`);
   }
 
   private terminalWidth(): number {
@@ -416,12 +417,13 @@ export class Tui {
       this.prompt();
       return;
     }
-    if (this.awaitingUrl) {
+    if (this.awaitingUrl && !input.startsWith("/")) {
       this.awaitingUrl = false;
       await this.runUrlCrawl(input);
       return;
     }
     if (input.startsWith("/")) {
+      this.awaitingUrl = false;
       await this.runCommand(input);
       return;
     }

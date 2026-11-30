@@ -2,8 +2,12 @@ import { csvEscape } from "./csv";
 import { COMMENT_FIELDS, type CommentRecord } from "./comment-types";
 
 function serializeValue(value: unknown): string {
-  if (Array.isArray(value)) return value.join(" | ");
-  return value === null || value === undefined ? "" : String(value);
+  if (value === null || value === undefined) return "";
+  const text = Array.isArray(value) ? value.join(" | ") : String(value);
+  if (typeof value !== "number" && /^[=+\-@\t\r]/.test(text)) {
+    return `'${text}`;
+  }
+  return text;
 }
 
 export function commentsToCsv(items: readonly CommentRecord[]): string {

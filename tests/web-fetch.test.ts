@@ -241,3 +241,60 @@ test("web-fetch plugin registers the web_fetch agent tool", async () => {
     await plugins.dispose();
   }
 });
+
+test("web-fetch decodes GBK pages declared by header or meta", async () => {
+  const originalFetch = globalThis.fetch;
+  const gbkHello = Buffer.from([0xc4, 0xe3, 0xba, 0xc3]);
+  const gbkPage = (headPrefix: string, headSuffix: string): Buffer =>
+    Buffer.concat([
+      Buffer.from(`<html><head>${headPrefix}`, "ascii"),
+      gbkHello,
+      Buffer.from(`${headSuffix}</head><body><article><p>`, "ascii"),
+      gbkHello,
+      Buffer.from("</p></article></body></html>", "ascii")
+    ]);
+
+  try {
+    globalThis.fetch = async () =>
+      new Response(
+        gbkPage('<meta property="og:title" content="', '">') as unknown as BodyInit,
+        {
+          status: 200,
+          headers: { "content-type": "text/html; charset=gbk" }
+        }
+      );
+    const fromHeader = await new WebFetchService().fetch(
+      "https://example.com/header"
+    );
+    assert.equal(fromHeader.title, "你好");
+    assert.match(fromHeader.content, /你好/);
+
+    globalThis.fetch = async () =>
+      new Response(
+        gbkPage(
+          '<meta charset="gb2312"><meta property="og:title" content="',
+          '">'
+        ) as unknown as BodyInit,
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    const fromMeta = await new WebFetchService().fetch(
+      "https://example.com/meta"
+    );
+    assert.equal(fromMeta.title, "你好");
+    assert.match(fromMeta.content, /你好/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("web-fetch service defers provider configuration errors until use", () => {
+  const saved = process.env.WEB_FETCH_PROVIDER;
+  process.env.WEB_FETCH_PROVIDER = "unknown";
+  try {
+    const service = new WebFetchService();
+    assert.throws(() => service.name, /未知 Web Fetch Provider/);
+  } finally {
+    if (saved === undefined) delete process.env.WEB_FETCH_PROVIDER;
+    else process.env.WEB_FETCH_PROVIDER = saved;
+  }
+});

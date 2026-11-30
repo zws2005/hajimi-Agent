@@ -4,6 +4,7 @@ import { selectProvider } from "./core/llm";
 import { DEFAULT_AGENT_TASK } from "./app/prompt";
 import { loadEnvFile } from "./app/env";
 import { getAppPresetRegistry } from "./app/presets";
+import { sanitizeTerminalText } from "./normalize";
 
 interface AgentCliOptions {
   task: string;
@@ -82,7 +83,7 @@ async function main(): Promise<void> {
 
   const result = await loop.run(options.task, controller.signal);
   console.log("\n=== Agent 最终输出 ===");
-  console.log(result.output);
+  console.log(sanitizeTerminalText(result.output));
   console.log(`\n[agent] steps: ${result.steps}`);
   console.log(`[agent] session: ${result.logPath}`);
 }

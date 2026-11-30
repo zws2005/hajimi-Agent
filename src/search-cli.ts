@@ -1,5 +1,6 @@
 import { loadEnvFile } from "./app/env";
 import { createSearchProvider } from "./core/websearch";
+import { sanitizeTerminalText } from "./normalize";
 
 async function main(): Promise<void> {
   loadEnvFile();
@@ -12,12 +13,12 @@ async function main(): Promise<void> {
   const provider = createSearchProvider();
   const response = await provider.search(query, { limit: 5 });
   console.log(`provider: ${response.provider}`);
-  console.log(`query: ${response.query}`);
-  if (response.answer) console.log(`answer: ${response.answer}`);
+  console.log(`query: ${sanitizeTerminalText(response.query)}`);
+  if (response.answer) console.log(`answer: ${sanitizeTerminalText(response.answer)}`);
   response.results.forEach((result, index) => {
-    console.log(`\n${index + 1}. ${result.title}`);
-    console.log(result.url);
-    if (result.snippet) console.log(result.snippet);
+    console.log(`\n${index + 1}. ${sanitizeTerminalText(result.title)}`);
+    console.log(sanitizeTerminalText(result.url));
+    if (result.snippet) console.log(sanitizeTerminalText(result.snippet));
   });
 }
 

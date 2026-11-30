@@ -1,5 +1,6 @@
 import path from "node:path";
 import { crawlUrl } from "./crawler";
+import { sanitizeTerminalText } from "./normalize";
 
 interface CliOptions {
   url?: string;
@@ -121,12 +122,12 @@ async function main(): Promise<void> {
     console.log(`来源类型: ${result.kind}`);
     console.log(`适配器: ${result.sourceName}`);
     console.log(`网址: ${result.finalUrl ?? result.requestedUrl}`);
-    if (result.title) console.log(`标题: ${result.title}`);
+    if (result.title) console.log(`标题: ${sanitizeTerminalText(result.title)}`);
     console.log(`记录数: ${result.rowCount}`);
     console.log(`输出文件: ${result.outputPath}`);
     if (result.preview) {
       console.log("\n内容预览:");
-      console.log(result.preview);
+      console.log(sanitizeTerminalText(result.preview));
     }
     return;
   }

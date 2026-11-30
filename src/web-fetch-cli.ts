@@ -1,5 +1,6 @@
 import { loadEnvFile } from "./app/env";
 import { WebFetchService } from "./core/web-fetch";
+import { sanitizeTerminalText } from "./normalize";
 
 interface WebFetchCliOptions {
   url?: string;
@@ -95,12 +96,12 @@ async function main(): Promise<void> {
   console.log(`URL: ${result.finalUrl}`);
   console.log(`状态: ${result.status}`);
   console.log(`类型: ${result.contentType || "unknown"}`);
-  if (result.title) console.log(`标题: ${result.title}`);
-  if (result.description) console.log(`摘要: ${result.description}`);
-  if (result.language) console.log(`语言: ${result.language}`);
+  if (result.title) console.log(`标题: ${sanitizeTerminalText(result.title)}`);
+  if (result.description) console.log(`摘要: ${sanitizeTerminalText(result.description)}`);
+  if (result.language) console.log(`语言: ${sanitizeTerminalText(result.language)}`);
   console.log(`长度: ${result.contentLength}${result.truncated ? "（已截断）" : ""}`);
   console.log("\n正文:");
-  console.log(result.content);
+  console.log(sanitizeTerminalText(result.content));
 }
 
 main().catch((error: unknown) => {

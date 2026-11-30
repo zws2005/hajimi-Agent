@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SessionEventPayload, SessionHeader, SessionRecord } from "./types";
 
@@ -44,11 +44,13 @@ export class SessionLog {
   ): Promise<string> {
     await mkdir(directory, { recursive: true });
     const file = path.join(directory, `${this.id}.jsonl`);
+    const temporary = `${file}.tmp-${randomUUID()}`;
     await writeFile(
-      file,
+      temporary,
       this.records.map((record) => JSON.stringify(record)).join("\n") + "\n",
       "utf8"
     );
+    await rename(temporary, file);
     return file;
   }
 }

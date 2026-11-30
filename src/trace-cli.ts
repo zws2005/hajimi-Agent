@@ -1,5 +1,6 @@
 import { loadEnvFile } from "./app/env";
 import { AppRuntime } from "./app/runtime";
+import { sanitizeTerminalText } from "./normalize";
 
 async function main(): Promise<void> {
   loadEnvFile();
@@ -10,7 +11,7 @@ async function main(): Promise<void> {
     return;
   }
   console.log(`文件: ${latest.file}`);
-  console.log(latest.lines.join("\n"));
+  console.log(sanitizeTerminalText(latest.lines.join("\n")));
 }
 
 main().catch((error: unknown) => {
