@@ -188,6 +188,7 @@ export function createJdProductCommentSource(
         storageState: process.env.JD_STORAGE_STATE,
         mobile: true,
         onProgress: options.onProgress,
+        signal: options.signal,
         prepare: async (page) => {
           await page.evaluate(() => {
             const comment = document.querySelector("#commentFloor");

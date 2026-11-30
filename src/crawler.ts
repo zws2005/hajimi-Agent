@@ -17,6 +17,7 @@ export interface CrawlOptions {
   delayMs?: number;
   outputPath?: string;
   onProgress?: (message: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface CrawlResult<T> {
@@ -48,6 +49,25 @@ function report(options: CrawlOptions, message: string): void {
   }
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error("crawl cancelled");
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  throwIfAborted(signal);
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new Error("crawl cancelled"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function writeCrawlOutput<T>(
   source: CrawlSource<T>,
   items: readonly T[],
@@ -76,6 +96,7 @@ export async function crawlSource<T>(
   source: CrawlSource<T>,
   options: CrawlOptions = {}
 ): Promise<CrawlResult<T>> {
+  throwIfAborted(options.signal);
   const pages = Math.min(
     source.maxPages,
     Math.max(1, options.pages ?? source.defaultPages ?? source.maxPages)
@@ -95,8 +116,10 @@ export async function crawlSource<T>(
       pages,
       pageSize,
       delayMs,
-      onProgress: (message) => report(options, message)
+      onProgress: (message) => report(options, message),
+      signal: options.signal
     });
+    throwIfAborted(options.signal);
     if (collected.items.length === 0) {
       throw new Error(
         `No rows found by source "${source.name}"; the page may be blocked, require login, or its layout changed`
@@ -126,10 +149,15 @@ export async function crawlSource<T>(
   report(options, `[crawl] source: ${source.name} (${pages} pages, ${pageSize}/page)`);
 
   for (let pageIndex = 0; pageIndex < pages; pageIndex += 1) {
+    throwIfAborted(options.signal);
     const url = source.buildPageUrl(pageIndex, pageSize);
     report(options, `[crawl] page ${pageIndex + 1}/${pages}: ${url}`);
 
-    const fetched = await fetchPage(url, { headers: source.headers });
+    const fetched = await fetchPage(url, {
+      headers: source.headers,
+      signal: options.signal
+    });
+    throwIfAborted(options.signal);
     finalUrl ??= fetched.finalUrl;
     pagesFetched += 1;
     const parsed = source.parsePage(fetched.html, pageIndex * pageSize, {
@@ -153,10 +181,11 @@ export async function crawlSource<T>(
     report(options, `[crawl] parsed ${parsed.items.length} rows`);
 
     if (pageIndex < pages - 1 && delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await wait(delayMs, options.signal);
     }
   }
 
+  throwIfAborted(options.signal);
   await writeCrawlOutput(source, items, outputPath);
 
   report(
@@ -212,6 +241,7 @@ export async function crawlUrl(
   rawUrl: string,
   options: CrawlOptions = {}
 ): Promise<UrlCrawlResult> {
+  throwIfAborted(options.signal);
   const resolved = resolveCrawlSource(rawUrl);
   const outputPath =
     options.outputPath ??

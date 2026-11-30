@@ -49,7 +49,16 @@ function characterWidth(codePoint: number): number {
     codePoint === 0 ||
     codePoint < 32 ||
     (codePoint >= 0x7f && codePoint < 0xa0) ||
-    (codePoint >= 0x300 && codePoint <= 0x36f)
+    (codePoint >= 0x300 && codePoint <= 0x36f) ||
+    (codePoint >= 0x1ab0 && codePoint <= 0x1aff) ||
+    (codePoint >= 0x1dc0 && codePoint <= 0x1dff) ||
+    codePoint === 0x200b ||
+    codePoint === 0x200c ||
+    codePoint === 0x200d ||
+    (codePoint >= 0x20d0 && codePoint <= 0x20ff) ||
+    (codePoint >= 0xfe00 && codePoint <= 0xfe0f) ||
+    (codePoint >= 0xfe20 && codePoint <= 0xfe2f) ||
+    (codePoint >= 0xe0100 && codePoint <= 0xe01ef)
   ) {
     return 0;
   }
@@ -92,6 +101,11 @@ export class Tui {
   private commandHistory: string[] = [];
   private historyIndex = 0;
   private inputFrameVisible = false;
+  private operationAbort?: AbortController;
+  private operationStartedAt = 0;
+  private operationLabel = "";
+  private progressTimer?: NodeJS.Timeout;
+  private progressVisible = false;
 
   constructor(private readonly runtime: AppRuntime) {}
 
@@ -121,7 +135,42 @@ export class Tui {
 
   private print(text = ""): void {
     if (this.closed) return;
+    this.clearProgress();
     process.stdout.write(`${sanitizeTerminalText(text)}\n`);
+    if (this.busy) this.renderProgress();
+  }
+
+  private renderProgress(): void {
+    if (this.closed || !this.busy) return;
+    const seconds = Math.floor((Date.now() - this.operationStartedAt) / 1000);
+    const width = this.terminalWidth();
+    const chars = Array.from(
+      `[进行中] ${this.operationLabel} · ${seconds}s · Ctrl+C 取消`
+    );
+    let truncated = false;
+    while (chars.length > 0 && displayWidth(`${chars.join("")}…`) > width) {
+      chars.pop();
+      truncated = true;
+    }
+    const text = `${chars.join("")}${truncated ? "…" : ""}`;
+    process.stdout.write(
+      `\r\x1b[K${ANSI.dim}${sanitizeTerminalText(text)}${ANSI.reset}`
+    );
+    this.progressVisible = true;
+  }
+
+  private clearProgress(): void {
+    if (!this.progressVisible) return;
+    process.stdout.write("\r\x1b[K");
+    this.progressVisible = false;
+  }
+
+  private stopProgress(): void {
+    if (this.progressTimer) {
+      clearInterval(this.progressTimer);
+      this.progressTimer = undefined;
+    }
+    this.clearProgress();
   }
 
   private terminalWidth(): number {
@@ -140,13 +189,28 @@ export class Tui {
     return `${ANSI.cyan}${prefix}${label}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
   }
 
+  private providerSummary(): string {
+    return this.providerLabel === "provider: auto"
+      ? "auto"
+      : this.providerLabel.replace(/^provider:\s*/, "");
+  }
+
   private inputBottom(): string {
     const prefix = "╰─";
     const suffix = "╯";
-    const info = ` Enter 发送 · /help 帮助 · 过程:${this.detailsExpanded ? "展开" : "收起"} `;
+    const width = this.terminalWidth();
+    const details = this.detailsExpanded ? "展开" : "收起";
+    const provider = this.providerSummary();
+    const info =
+      [
+        ` Enter 发送 · /help 帮助 · 过程:${details} · ${provider} `,
+        ` Enter 发送 · /help · 过程:${details} · ${provider} `,
+        ` Enter 发送 · 过程:${details} `,
+        " Enter "
+      ].find((candidate) => displayWidth(candidate) + 3 <= width) ?? " ";
     const fill = Math.max(
-      2,
-      this.terminalWidth() -
+      0,
+      width -
         displayWidth(prefix) -
         displayWidth(info) -
         displayWidth(suffix)
@@ -235,6 +299,16 @@ export class Tui {
   ): void => {
     if (this.closed) return;
     if (key.ctrl && (key.name === "c" || key.name === "d")) {
+      if (this.busy) {
+        const signal = this.operationAbort?.signal;
+        if (signal && !signal.aborted) {
+          this.operationAbort?.abort();
+          this.print("[取消] 正在终止当前任务，再按一次 Ctrl+C 强制退出");
+          return;
+        }
+        this.quit(true);
+        return;
+      }
       this.quit();
       return;
     }
@@ -384,14 +458,40 @@ export class Tui {
 
   private beginOperation(label: string): void {
     this.busy = true;
+    this.operationAbort = new AbortController();
+    this.operationStartedAt = Date.now();
+    this.operationLabel = label;
     this.print("");
     this.print(`[任务] ${label}`);
+    this.progressTimer = setInterval(() => this.renderProgress(), 1000);
   }
 
   private finishOperation(): void {
+    this.stopProgress();
     this.busy = false;
+    this.operationAbort = undefined;
+    this.operationStartedAt = 0;
+    this.operationLabel = "";
     if (!this.closed) {
       this.prompt();
+    }
+  }
+
+  private operationCancelled(): boolean {
+    return this.operationAbort?.signal.aborted ?? false;
+  }
+
+  private printOperationError(
+    cancelled: string,
+    failurePrefix: string,
+    error: unknown
+  ): void {
+    if (this.operationCancelled()) {
+      this.print(cancelled);
+    } else {
+      this.print(
+        `${failurePrefix}: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 
@@ -500,7 +600,8 @@ export class Tui {
       const url = extractUrl(argument);
       const pagesMatch = argument.match(/--pages(?:=|\s+)(\d+)/);
       const pages = pagesMatch ? Number(pagesMatch[1]) : undefined;
-      if (!argument) {
+      const withoutFlags = argument.replace(/--pages(?:=|\s+)\d+/g, "").trim();
+      if (!argument || !withoutFlags) {
         this.awaitingUrl = true;
         this.print("请粘贴要抓取的 HTTP/HTTPS 网址。");
       } else if (!url) {
@@ -633,7 +734,8 @@ export class Tui {
       const result = await this.runtime.crawlUrl(
         url,
         (progress) => this.recordProcess(progress),
-        { pages }
+        { pages },
+        this.operationAbort?.signal
       );
       this.printProcessSummary();
       this.print("");
@@ -646,9 +748,7 @@ export class Tui {
       }
       this.print("抓取完成");
     } catch (error) {
-      this.print(
-        `抓取失败: ${error instanceof Error ? error.message : String(error)}`
-      );
+      this.printOperationError("抓取已取消", "抓取失败", error);
     } finally {
       this.finishOperation();
     }
@@ -661,7 +761,8 @@ export class Tui {
       const result = await this.runtime.webFetch(
         url,
         maxChars,
-        (progress) => this.recordProcess(progress)
+        (progress) => this.recordProcess(progress),
+        this.operationAbort?.signal
       );
       this.printProcessSummary();
       this.print("");
@@ -678,9 +779,7 @@ export class Tui {
       this.print("正文:");
       this.printBlock(result.content || "(无正文)");
     } catch (error) {
-      this.print(
-        `web-fetch 失败: ${error instanceof Error ? error.message : String(error)}`
-      );
+      this.printOperationError("web-fetch 已取消", "web-fetch 失败", error);
     } finally {
       this.finishOperation();
     }
@@ -690,9 +789,13 @@ export class Tui {
     this.beginOperation(`Agent: ${task}`);
     this.lastProcess = [];
     try {
-      const result = await this.runtime.runAgent(task, (trace) => {
-        this.recordProcess(trace);
-      });
+      const result = await this.runtime.runAgent(
+        task,
+        (trace) => {
+          this.recordProcess(trace);
+        },
+        this.operationAbort?.signal
+      );
       this.providerLabel = `${result.provider}/${result.model}`;
       this.sessionPath = result.sessionPath;
       this.printProcessSummary();
@@ -704,9 +807,7 @@ export class Tui {
       );
       this.print(`会话: ${result.sessionPath}`);
     } catch (error) {
-      this.print(
-        `Agent 失败: ${error instanceof Error ? error.message : String(error)}`
-      );
+      this.printOperationError("Agent 已取消", "Agent 失败", error);
     } finally {
       this.finishOperation();
     }
@@ -716,7 +817,11 @@ export class Tui {
     this.beginOperation(`搜索 ${query}`);
     this.lastProcess = [];
     try {
-      const { response, trace } = await this.runtime.searchWeb(query, 3);
+      const { response, trace } = await this.runtime.searchWeb(
+        query,
+        3,
+        this.operationAbort?.signal
+      );
       for (const row of trace.slice(0, 3)) this.recordProcess(row);
       this.printProcessSummary();
       this.print("");
@@ -729,17 +834,17 @@ export class Tui {
       });
       this.print(`搜索完成: ${response.results.length} 条结果`);
     } catch (error) {
-      this.print(
-        `搜索失败: ${error instanceof Error ? error.message : String(error)}`
-      );
+      this.printOperationError("搜索已取消", "搜索失败", error);
     } finally {
       this.finishOperation();
     }
   }
 
-  private quit(): void {
+  private quit(force = false): void {
     if (this.closed) return;
     this.closed = true;
+    this.stopProgress();
+    this.operationAbort?.abort();
     if (process.stdin.isTTY) {
       process.stdin.setRawMode(false);
       process.stdin.pause();
@@ -747,6 +852,9 @@ export class Tui {
     process.stdin.off("keypress", this.handleKeypress);
     process.stdout.off("resize", this.handleResize);
     process.stdout.write("\n");
+    if (force) {
+      process.exit(0);
+    }
     process.exitCode = 0;
   }
 }

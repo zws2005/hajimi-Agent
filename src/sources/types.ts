@@ -14,6 +14,7 @@ export interface SourceCollectionOptions {
   pageSize: number;
   delayMs: number;
   onProgress?: (message: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface SourceCollectionResult<T> {

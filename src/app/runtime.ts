@@ -137,7 +137,11 @@ export class AppRuntime {
     this.trace = new TraceWriter(config.traceDir);
   }
 
-  async runAgent(task: string, onTrace?: AgentTraceHandler): Promise<AgentRunSummary> {
+  async runAgent(
+    task: string,
+    onTrace?: AgentTraceHandler,
+    signal?: AbortSignal
+  ): Promise<AgentRunSummary> {
     const provider = selectProvider();
     const preset = createAppPresetRegistry({
       webSearchService: this.webSearch,
@@ -181,7 +185,7 @@ export class AppRuntime {
           }
         }
       });
-      const result = await loop.run(task);
+      const result = await loop.run(task, signal);
       await this.trace.record("agent/end", {
         provider: provider.name,
         model,
@@ -205,7 +209,11 @@ export class AppRuntime {
     }
   }
 
-  async searchWeb(query: string, limit = 3): Promise<WebSearchRunResult> {
+  async searchWeb(
+    query: string,
+    limit = 3,
+    signal?: AbortSignal
+  ): Promise<WebSearchRunResult> {
     const trace: string[] = [
       `websearch/start query="${query}" limit=${limit}`,
       `websearch/provider provider=${this.webSearch.name}`
@@ -217,7 +225,7 @@ export class AppRuntime {
     try {
       trace.push(`websearch/request query="${query}" limit=${limit}`);
       await this.trace.record("websearch/request", { query, limit });
-      const response = await this.webSearch.search(query, { limit });
+      const response = await this.webSearch.search(query, { limit, signal });
       const durationMs = Date.now() - startedAt;
       trace.push(
         `websearch/response provider=${response.provider} results=${response.results.length} durationMs=${durationMs}`
@@ -247,11 +255,12 @@ export class AppRuntime {
   async crawlUrl(
     url: string,
     onProgress?: (message: string) => void,
-    options: { pages?: number; pageSize?: number; delayMs?: number } = {}
+    options: { pages?: number; pageSize?: number; delayMs?: number } = {},
+    signal?: AbortSignal
   ): Promise<UrlCrawlResult> {
     await this.trace.record("crawl/start", { url, ...options });
     try {
-      const result = await crawlUrlTask(url, { ...options, onProgress });
+      const result = await crawlUrlTask(url, { ...options, onProgress, signal });
       await this.trace.record("crawl/end", {
         requestedUrl: result.requestedUrl,
         finalUrl: result.finalUrl,
@@ -272,7 +281,8 @@ export class AppRuntime {
   async webFetch(
     url: string,
     maxChars = 20_000,
-    onProgress?: (message: string) => void
+    onProgress?: (message: string) => void,
+    signal?: AbortSignal
   ): Promise<WebFetchResult> {
     onProgress?.(`[web-fetch] GET ${url}`);
     const startedAt = Date.now();
@@ -281,7 +291,7 @@ export class AppRuntime {
       provider: this.webFetchService.name
     });
     try {
-      const result = await this.webFetchService.fetch(url, { maxChars });
+      const result = await this.webFetchService.fetch(url, { maxChars, signal });
       onProgress?.(
         `[web-fetch] ${result.status} · ${result.finalUrl} · ${result.contentLength} chars`
       );
@@ -296,11 +306,16 @@ export class AppRuntime {
       });
       return result;
     } catch (error) {
-      onProgress?.("[web-fetch] failed");
+      const cancelled = signal?.aborted === true;
+      onProgress?.(cancelled ? "[web-fetch] 已取消" : "[web-fetch] failed");
       await this.trace.record("webfetch/error", {
         url,
         durationMs: Date.now() - startedAt,
-        message: error instanceof Error ? error.message : String(error)
+        message: cancelled
+          ? "cancelled"
+          : error instanceof Error
+            ? error.message
+            : String(error)
       });
       throw error;
     }

@@ -15,6 +15,7 @@ export interface BrowserCaptureOptions {
   storageState?: string;
   mobile?: boolean;
   onProgress?: (message: string) => void;
+  signal?: AbortSignal;
   prepare?: (page: Page, pageIndex: number) => Promise<void>;
 }
 
@@ -78,14 +79,31 @@ function parseCookieHeader(cookie: string, url: string): Array<{
     .map(({ name, value }) => ({ name, value, domain, path: "/" }));
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error("browser capture cancelled"));
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new Error("browser capture cancelled"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export async function captureBrowserResponses(
   options: BrowserCaptureOptions
 ): Promise<BrowserCaptureResult> {
   let browser: Browser | undefined;
+  const signal = options.signal;
+  if (signal?.aborted) throw new Error("browser capture cancelled");
+  const closeOnAbort = (): void => {
+    void browser?.close().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", closeOnAbort, { once: true });
   try {
     options.onProgress?.("[browser] 启动 Chromium");
     browser = await chromium.launch({
@@ -98,6 +116,7 @@ export async function captureBrowserResponses(
         "--js-flags=--max-old-space-size=384"
       ]
     });
+    if (signal?.aborted) throw new Error("browser capture cancelled");
     const context = await browser.newContext({
       userAgent: options.mobile ? MOBILE_UA : DESKTOP_UA,
       viewport: options.mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
@@ -131,6 +150,7 @@ export async function captureBrowserResponses(
         timeout: 45_000
       });
     } catch (error) {
+      if (signal?.aborted) throw error;
       if (page.url() === "about:blank") throw error;
       options.onProgress?.(
         `[browser] 页面加载超时，继续读取已渲染内容: ${
@@ -138,18 +158,20 @@ export async function captureBrowserResponses(
         }`
       );
     }
-    await sleep(Math.max(800, options.delayMs));
+    await sleep(Math.max(800, options.delayMs), signal);
 
     for (let pageIndex = 0; pageIndex < options.pages; pageIndex += 1) {
+      if (signal?.aborted) throw new Error("browser capture cancelled");
       options.onProgress?.(`[browser] 加载第 ${pageIndex + 1}/${options.pages} 批评论`);
       if (options.prepare) {
         await options.prepare(page, pageIndex);
       } else {
         await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       }
-      await sleep(Math.max(500, options.delayMs));
+      await sleep(Math.max(500, options.delayMs), signal);
     }
     await Promise.allSettled([...pending]);
+    if (signal?.aborted) throw new Error("browser capture cancelled");
 
     return {
       finalUrl: page.url(),
@@ -157,6 +179,7 @@ export async function captureBrowserResponses(
       responses
     };
   } finally {
+    signal?.removeEventListener("abort", closeOnAbort);
     await browser?.close().catch(() => undefined);
   }
 }

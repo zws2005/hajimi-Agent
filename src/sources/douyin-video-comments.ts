@@ -140,6 +140,7 @@ export function createDouyinVideoCommentSource(
         storageState: process.env.DOUYIN_STORAGE_STATE,
         mobile: false,
         onProgress: options.onProgress,
+        signal: options.signal,
         prepare: async (page) => {
           await page
             .locator(

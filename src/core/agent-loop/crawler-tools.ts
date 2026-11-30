@@ -43,7 +43,8 @@ export function createCrawlerTools(): ToolRegistry {
       const url = typeof args.url === "string" ? args.url.trim() : "";
       if (!url) throw new Error("url is required");
       const result = await crawlUrl(url, {
-        pages: numberArg(args.pages, 3, 1, 50)
+        pages: numberArg(args.pages, 3, 1, 50),
+        signal: context.signal
       });
       return {
         requestedUrl: result.requestedUrl,
