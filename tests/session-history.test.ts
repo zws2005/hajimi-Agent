@@ -56,7 +56,7 @@ async function writeSession(
 }
 
 test("lists and loads persisted agent sessions for the TUI history browser", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "zws-history-test-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "hajimi-history-test-"));
   try {
     await writeSession(
       directory,

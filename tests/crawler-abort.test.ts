@@ -28,7 +28,7 @@ test("crawlSource stops before fetching when the signal is already aborted", asy
   controller.abort();
   const outputPath = path.join(
     os.tmpdir(),
-    `zws-crawl-abort-${randomUUID()}.json`
+    `hajimi-crawl-abort-${randomUUID()}.json`
   );
   try {
     await assert.rejects(
@@ -53,7 +53,7 @@ test("crawlSource aborts pagination without writing partial output", async () =>
   let parsed = 0;
   const outputPath = path.join(
     os.tmpdir(),
-    `zws-crawl-abort-${randomUUID()}.json`
+    `hajimi-crawl-abort-${randomUUID()}.json`
   );
   globalThis.fetch = async () =>
     new Response("<html><body>ok</body></html>", {

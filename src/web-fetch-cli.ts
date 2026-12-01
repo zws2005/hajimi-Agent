@@ -9,7 +9,7 @@ interface WebFetchCliOptions {
   help: boolean;
 }
 
-const HELP = `zws-Agent web-fetch
+const HELP = `哈吉米-Agent web-fetch
 
 只读获取一个 HTTP/HTTPS 网址，不生成采集输出。
 

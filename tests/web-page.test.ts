@@ -14,7 +14,7 @@ const ARTICLE_HTML = `<!doctype html>
 <html lang="zh-CN">
   <head>
     <title>页面标题 - 示例站</title>
-    <meta property="og:title" content="zws-Agent 示例文章">
+    <meta property="og:title" content="哈吉米-Agent 示例文章">
     <meta property="og:description" content="用于测试通用网页提取。">
     <meta property="og:site_name" content="示例站">
     <meta name="author" content="zws">
@@ -24,7 +24,7 @@ const ARTICLE_HTML = `<!doctype html>
   <body>
     <nav>导航不应进入正文</nav>
     <article>
-      <h1>zws-Agent 示例文章</h1>
+      <h1>哈吉米-Agent 示例文章</h1>
       <p>第一段正文。</p>
       <p>第二段正文。</p>
       <a href="/next">下一页</a>
@@ -44,7 +44,7 @@ test("parses metadata, readable content, links and images from a generic page", 
     }
   );
 
-  assert.equal(page.title, "zws-Agent 示例文章");
+  assert.equal(page.title, "哈吉米-Agent 示例文章");
   assert.equal(page.description, "用于测试通用网页提取。");
   assert.equal(page.siteName, "示例站");
   assert.equal(page.author, "zws");
@@ -94,7 +94,7 @@ test("resolves known and generic sources through the source registry", () => {
 });
 
 test("crawls exactly one URL and writes JSON through the generic source", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "zws-agent-page-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "hajimi-agent-page-"));
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>
     new Response(ARTICLE_HTML, {
@@ -108,7 +108,7 @@ test("crawls exactly one URL and writes JSON through the generic source", async 
     const result = await crawlUrl(url, { outputPath });
     assert.equal(result.kind, "web-page");
     assert.equal(result.rowCount, 1);
-    assert.equal(result.title, "zws-Agent 示例文章");
+    assert.equal(result.title, "哈吉米-Agent 示例文章");
 
     const pages = JSON.parse(await readFile(outputPath, "utf8")) as Array<{
       finalUrl: string;

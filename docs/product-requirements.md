@@ -1,8 +1,8 @@
-# zws-Agent 产品需求
+# 哈吉米-Agent 产品需求
 
 ## 1. 产品定位
 
-`zws-Agent` 是一个可交互、可扩展的多网站采集 Agent。用户输入一个 HTTP/HTTPS 网址，系统自动识别内容类型并提取网页正文或评论数据。
+`哈吉米-Agent` 是一个可交互、可扩展的多网站采集 Agent。用户输入一个 HTTP/HTTPS 网址，系统自动识别内容类型并提取网页正文或评论数据。
 
 产品不绑定任何单一内容站点。Agent Core、ToolRegistry、Session、Preset、TUI 和抓取循环保持独立，站点差异由 `CrawlSource<T>` 适配器处理。
 

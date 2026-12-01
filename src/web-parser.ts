@@ -107,7 +107,7 @@ function extractContent(
 }
 
 /**
- * Extract the fields needed by zws-Agent from an arbitrary HTML page.
+ * Extract the fields needed by 哈吉米-Agent from an arbitrary HTML page.
  * Site-specific parsing can still be added as a CrawlSource when a page needs
  * a stricter schema or pagination contract.
  */

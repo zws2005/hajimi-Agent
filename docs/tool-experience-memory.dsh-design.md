@@ -131,7 +131,7 @@ WebSearchService / WebFetchService
 统一状态目录：
 
 ```dotenv
-ZWS_AGENT_STATE_DIR=/path/to/portable-state
+HAJIMI_AGENT_STATE_DIR=/path/to/portable-state
 ```
 
 默认：
@@ -161,7 +161,7 @@ ZWS_AGENT_STATE_DIR=/path/to/portable-state
 
 ```json
 {
-  "kind": "zws-agent.tool-memory",
+  "kind": "hajimi-agent.tool-memory",
   "schemaVersion": 1,
   "tool": "web_search",
   "createdAt": "2026-11-30T02:00:00.000Z",
@@ -281,7 +281,7 @@ crawl_url.movie-review
 
 ### 10.1 setup
 
-- 解析 `ZWS_AGENT_STATE_DIR`。
+- 解析 `HAJIMI_AGENT_STATE_DIR`。
 - 创建 memory 目录。
 - 加载已有 `.dsh`。
 - 执行 schema migration。
@@ -570,7 +570,7 @@ maxHintsPerTool: 3
 所有状态路径由：
 
 ```dotenv
-ZWS_AGENT_STATE_DIR=
+HAJIMI_AGENT_STATE_DIR=
 ```
 
 统一控制。
@@ -579,7 +579,7 @@ ZWS_AGENT_STATE_DIR=
 
 ```text
 复制 <stateRoot>/memory/
-到新项目或新机器的 ZWS_AGENT_STATE_DIR
+到新项目或新机器的 HAJIMI_AGENT_STATE_DIR
 ```
 
 ### 17.2 迁移要求
@@ -724,7 +724,7 @@ Memory 为 Router 提供先验分，Router 可以覆盖或降低该先验分。
 
 ### Phase 6：迁移与共享
 
-- 支持 `ZWS_AGENT_STATE_DIR`。
+- 支持 `HAJIMI_AGENT_STATE_DIR`。
 - 支持 `.dsh` schema migration。
 - 支持只读经验包。
 - 不默认上传或共享用户经验。

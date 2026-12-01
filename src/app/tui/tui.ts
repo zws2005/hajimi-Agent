@@ -90,7 +90,7 @@ const MAX_WRAPPED_LINES = 40_000;
 const WHEEL_STEP = 3;
 const HEADER_ROWS = 2;
 const FOOTER_ROWS = 4;
-const READY_PREFIX = "zws-Agent 已就绪  ";
+const READY_PREFIX = "哈吉米-Agent 已就绪  ";
 
 interface FoldBlock {
   collapsedHeader: string;
@@ -260,7 +260,7 @@ export class Tui {
   }
 
   private printStaticHelp(): void {
-    console.log("zws-Agent");
+    console.log("哈吉米-Agent");
     console.log("请在真实终端中运行：npm start\n");
     console.log(HELP.join("\n"));
   }
@@ -427,7 +427,7 @@ export class Tui {
   }
 
   private headerLine(columns: number): string {
-    const left = "─ zws-Agent ";
+    const left = "─ 哈吉米-Agent ";
     const button = this.providerButtonText(columns);
     const fill = Math.max(
       0,
@@ -437,7 +437,7 @@ export class Tui {
   }
 
   private providerButtonText(columns: number): string {
-    const leftWidth = displayWidth("─ zws-Agent ");
+    const leftWidth = displayWidth("─ 哈吉米-Agent ");
     return truncateToWidth(
       `[ 模型: ${this.providerSummary()} ▾ ]`,
       Math.max(0, columns - leftWidth - 2),
@@ -450,7 +450,7 @@ export class Tui {
   }
 
   private onProviderButton(column: number, columns: number): boolean {
-    const start = displayWidth("─ zws-Agent ") + 1;
+    const start = displayWidth("─ 哈吉米-Agent ") + 1;
     const end = start + displayWidth(this.providerButtonText(columns)) - 1;
     return column >= start && column <= end;
   }
@@ -916,6 +916,7 @@ export class Tui {
 
   private printHeader(): void {
     this.print(`${READY_PREFIX}${this.providerLabel}`);
+    this.print("你好，我是哈吉米，可以帮你采集网页、评论和联网检索。");
     this.print("全屏界面：PageUp/PageDown 或鼠标滚轮浏览历史，Shift+拖动可选中文本。");
     this.print("输出过程默认展开；输入 /details 可收起或重新展开。");
     this.print("每个任务的标题行（含工具调用与结果）以及 web-search / web-fetch 结果可点击或输入 /fold 收起、展开。");
@@ -1455,7 +1456,7 @@ export class Tui {
   }
 
   private async runAgent(task: string): Promise<void> {
-    this.beginOperation(`Agent: ${task}`);
+    this.beginOperation(`哈吉米: ${task}`);
     this.lastProcess = [];
     try {
       const result = await this.runtime.runAgent(
@@ -1474,7 +1475,7 @@ export class Tui {
       this.printProcessSummary();
       this.endStreamingFold();
       this.print("");
-      this.print(styled("● Agent 回复", STYLE.success));
+      this.print(styled("● 哈吉米 回复", STYLE.success));
       this.printBlock(result.output);
       this.print("");
       this.print(
@@ -1485,7 +1486,7 @@ export class Tui {
       );
       this.print(`会话: ${result.sessionPath}`);
     } catch (error) {
-      this.printOperationError("Agent 已取消", "Agent 失败", error);
+      this.printOperationError("哈吉米 已取消", "哈吉米 失败", error);
     } finally {
       this.finishOperation();
     }

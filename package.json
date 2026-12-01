@@ -1,8 +1,8 @@
 {
-  "name": "zws-agent",
+  "name": "hajimi-agent",
   "version": "2.0.0",
   "private": true,
-  "description": "zws-Agent: 可交互、可扩展的多网站网页与评论采集 Agent",
+  "description": "哈吉米-Agent: 可交互、可扩展的多网站网页与评论采集 Agent",
   "scripts": {
     "build": "npm run clean && tsc -p tsconfig.json",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",

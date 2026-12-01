@@ -11,7 +11,7 @@ interface CliOptions {
   help: boolean;
 }
 
-const HELP = `zws-Agent 多站点网页采集器
+const HELP = `哈吉米-Agent 多站点网页采集器
 
 用法:
   npm start                         启动交互终端
@@ -118,7 +118,7 @@ async function main(): Promise<void> {
       delayMs: options.delayMs,
       outputPath: options.outputPath
     });
-    console.log("[zws-Agent] 抓取完成");
+    console.log("[哈吉米-Agent] 抓取完成");
     console.log(`来源类型: ${result.kind}`);
     console.log(`适配器: ${result.sourceName}`);
     console.log(`网址: ${result.finalUrl ?? result.requestedUrl}`);
@@ -140,7 +140,7 @@ async function main(): Promise<void> {
 
 main().catch((error: unknown) => {
   console.error(
-    `[zws-Agent] failed: ${error instanceof Error ? error.message : String(error)}`
+    `[哈吉米-Agent] failed: ${error instanceof Error ? error.message : String(error)}`
   );
   process.exitCode = 1;
 });

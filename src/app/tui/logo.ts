@@ -1,4 +1,4 @@
-// Truecolor pixel data for the TUI mascot: 32x32 pixels drawn with half-block cells.
+// Truecolor pixel data for 哈吉米, the TUI mascot: 32x32 pixels drawn with half-block cells.
 // "" marks a transparent pixel, so only the character is drawn and the
 // terminal background shows through around it.
 export const LOGO_WIDTH = 32;

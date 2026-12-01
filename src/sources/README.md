@@ -1,6 +1,6 @@
 # src/sources
 
-数据源适配层负责隔离不同网站的差异。`zws-Agent` 的爬虫主体只依赖 `CrawlSource<T>`，不直接知道 URL、HTML 结构或输出格式。
+数据源适配层负责隔离不同网站的差异。`哈吉米-Agent` 的爬虫主体只依赖 `CrawlSource<T>`，不直接知道 URL、HTML 结构或输出格式。
 
 ## 接口
 
