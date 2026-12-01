@@ -3,6 +3,7 @@ import { PassThrough } from "node:stream";
 import { sanitizeTerminalText } from "../../normalize";
 import type { AppRuntime, SessionSummary } from "../runtime";
 import type { ChatMessage } from "../../core/llm";
+import { LOGO_ROWS, LOGO_WIDTH } from "./logo";
 
 const HELP = [
   "/help              显示帮助",
@@ -331,7 +332,12 @@ export class Tui {
       this.providerMenuIndex >= 0
         ? this.menuInputLine(columns)
         : this.inputLine(columns);
+    const logo = this.logoRows();
+    const logoPad = " ".repeat(
+      Math.max(0, Math.floor((columns - LOGO_WIDTH) / 2))
+    );
     const screen = [
+      ...logo.map((row) => `${logoPad}${row}`),
       this.headerLine(columns),
       `${ANSI.dim}${"─".repeat(columns)}${ANSI.reset}`,
       ...body.map((row) => renderStyles(truncateToWidth(row, columns))),
@@ -385,8 +391,18 @@ export class Tui {
     return `${ANSI.dim}${truncateToWidth(text, columns, true)}${ANSI.reset}`;
   }
 
+  private logoRows(): readonly string[] {
+    return this.terminalHeight() >= 20 && this.terminalWidth() >= LOGO_WIDTH + 4
+      ? LOGO_ROWS
+      : [];
+  }
+
+  private headerRows(): number {
+    return this.logoRows().length + HEADER_ROWS;
+  }
+
   private contentHeight(): number {
-    return Math.max(1, this.terminalHeight() - HEADER_ROWS - FOOTER_ROWS);
+    return Math.max(1, this.terminalHeight() - this.headerRows() - FOOTER_ROWS);
   }
 
   private terminalWidth(): number {
@@ -553,7 +569,7 @@ export class Tui {
     }
     block.push("", "  ↑/↓ 或点击选择 · Enter 确认 · Esc 取消");
     const top = Math.max(0, Math.floor((height - block.length) / 2));
-    this.providerMenuFirstRow = HEADER_ROWS + 1 + top + firstProviderRow;
+    this.providerMenuFirstRow = this.headerRows() + 1 + top + firstProviderRow;
     const rows = Array.from({ length: top }, () => "");
     rows.push(...block);
     while (rows.length < height) rows.push("");
