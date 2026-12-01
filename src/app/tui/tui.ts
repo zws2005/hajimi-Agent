@@ -392,7 +392,9 @@ export class Tui {
   }
 
   private logoRows(): readonly string[] {
-    return this.terminalHeight() >= 20 && this.terminalWidth() >= LOGO_WIDTH + 4
+    const minHeight = LOGO_ROWS.length + HEADER_ROWS + FOOTER_ROWS + 2;
+    return this.terminalHeight() >= minHeight &&
+      this.terminalWidth() >= LOGO_WIDTH + 4
       ? LOGO_ROWS
       : [];
   }
