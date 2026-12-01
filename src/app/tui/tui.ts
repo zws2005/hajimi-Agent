@@ -267,14 +267,14 @@ export class Tui {
   private enterFullScreen(): void {
     if (!process.stdout.isTTY) return;
     this.fullScreen = true;
-    process.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
+    process.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J\x1b[H");
     process.stdout.write("\x1b[?1000h\x1b[?1006h");
   }
 
   private leaveFullScreen(): void {
     if (!this.fullScreen) return;
     this.fullScreen = false;
-    process.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+    process.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l");
   }
 
   private print(text = ""): void {
@@ -423,16 +423,31 @@ export class Tui {
 
   private headerLine(columns: number): string {
     const left = "─ zws-Agent ";
-    const button = truncateToWidth(
-      `[ 模型: ${this.providerSummary()} ▾ ]`,
-      Math.max(0, columns - displayWidth(left) - 2),
-      true
-    );
+    const button = this.providerButtonText(columns);
     const fill = Math.max(
       0,
       columns - displayWidth(left) - displayWidth(button) - 2
     );
     return `${ANSI.cyan}${left}${ANSI.reset}${ANSI.reverse}${ANSI.cyan}${button}${ANSI.reset}${ANSI.dim} ${"─".repeat(fill)} ${ANSI.reset}`;
+  }
+
+  private providerButtonText(columns: number): string {
+    const leftWidth = displayWidth("─ zws-Agent ");
+    return truncateToWidth(
+      `[ 模型: ${this.providerSummary()} ▾ ]`,
+      Math.max(0, columns - leftWidth - 2),
+      true
+    );
+  }
+
+  private headerRow(): number {
+    return this.logoRows().length + 1;
+  }
+
+  private onProviderButton(column: number, columns: number): boolean {
+    const start = displayWidth("─ zws-Agent ") + 1;
+    const end = start + displayWidth(this.providerButtonText(columns)) - 1;
+    return column >= start && column <= end;
   }
 
   private statusLine(columns: number): string {
@@ -676,7 +691,7 @@ export class Tui {
         if (button === 64) this.scrollBy(WHEEL_STEP);
         else if (button === 65) this.scrollBy(-WHEEL_STEP);
         else if (match[4] === "M" && rawButton === 0) {
-          this.handleClick(Number(match[3]));
+          this.handleClick(Number(match[2]), Number(match[3]));
         }
         this.mouseBuffer = rest.slice(match[0].length);
         continue;
@@ -690,9 +705,12 @@ export class Tui {
     if (passthrough) this.keyStream?.write(passthrough);
   };
 
-  private handleClick(row: number): void {
+  private handleClick(column: number, row: number): void {
+    const columns = this.terminalWidth();
+    const onButton =
+      row === this.headerRow() && this.onProviderButton(column, columns);
     if (this.providerMenuIndex >= 0) {
-      if (row === 1) {
+      if (onButton) {
         this.providerMenuIndex = -1;
         this.render();
         return;
@@ -705,7 +723,7 @@ export class Tui {
       return;
     }
     if (this.busy) return;
-    if (row === 1 || row === this.terminalHeight()) {
+    if (onButton || row === this.terminalHeight()) {
       this.openProviderMenu();
       return;
     }
@@ -1396,9 +1414,10 @@ export class Tui {
       body.push(styled("正文:", STYLE.accent));
       body.push(result.content || "(无正文)");
       const label = styled(`[web-fetch] ${result.finalUrl}`, STYLE.accent);
+      const summary = `${result.contentLength} 字符`;
       this.printFoldBlock(
-        `▼ ${label} · ${result.contentLength} 字符（点击收起）`,
-        `▶ ${label} · ${result.contentLength} 字符 · 点击展开`,
+        `${styled("▼", STYLE.success)} ${label} · ${summary}  ${styled("[收起]", STYLE.bold)}`,
+        `${styled("▶", STYLE.success)} ${label} · ${summary}  ${styled("[展开]", STYLE.bold)}`,
         body
       );
     } catch (error) {
@@ -1467,9 +1486,10 @@ export class Tui {
         `[web-search] ${response.provider} · ${response.query}`,
         STYLE.accent
       );
+      const summary = `${response.results.length} 条结果`;
       this.printFoldBlock(
-        `▼ ${label} · ${response.results.length} 条结果（点击收起）`,
-        `▶ ${label} · ${response.results.length} 条结果 · 点击展开`,
+        `${styled("▼", STYLE.success)} ${label} · ${summary}  ${styled("[收起]", STYLE.bold)}`,
+        `${styled("▶", STYLE.success)} ${label} · ${summary}  ${styled("[展开]", STYLE.bold)}`,
         body
       );
       this.print(
