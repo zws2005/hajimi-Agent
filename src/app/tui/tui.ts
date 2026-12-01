@@ -16,7 +16,7 @@ const HELP = [
   "/history <编号>    加载指定历史会话，latest 为最近一次",
   "/provider [名称]   打开 Provider 选择列表，或直接指定名称",
   "/details [on|off|show] 展开、收起或重放输出过程",
-  "/fold [on|off|编号] 收起或展开 web-search / web-fetch 及 Agent 工具调用输出块",
+  "/fold [on|off|编号] 收起或展开任务以及 web-search / web-fetch 输出块",
   "/search <关键词>   调用 web_search",
   "/trace             查看最新 trace 最近 20 行",
   "/session           显示当前或最近一次 Agent 会话路径",
@@ -98,7 +98,6 @@ interface FoldBlock {
   bodyStart: number;
   bodyEnd: number;
   collapsed: boolean;
-  toolName?: string;
 }
 
 function extractUrl(value: string): string | undefined {
@@ -229,7 +228,7 @@ export class Tui {
   private contentLines: string[] = [];
   private contentLogical: number[] = [];
   private foldBlocks: FoldBlock[] = [];
-  private pendingToolFolds: FoldBlock[] = [];
+  private streamingFold: FoldBlock | null = null;
   private lastContentStart = 0;
   private wrappedWidth = 0;
   private scrollOffset = 0;
@@ -282,6 +281,10 @@ export class Tui {
   private print(text = ""): void {
     if (this.closed) return;
     this.appendText(text);
+    if (this.streamingFold) {
+      this.streamingFold.bodyEnd = this.logicalLines.length;
+      if (this.streamingFold.collapsed) this.rewrap(this.terminalWidth());
+    }
     this.render();
   }
 
@@ -516,7 +519,7 @@ export class Tui {
     this.contentLines = [];
     this.contentLogical = [];
     this.foldBlocks = [];
-    this.pendingToolFolds = [];
+    this.streamingFold = null;
     this.scrollOffset = 0;
     this.render();
   }
@@ -915,7 +918,7 @@ export class Tui {
     this.print(`${READY_PREFIX}${this.providerLabel}`);
     this.print("全屏界面：PageUp/PageDown 或鼠标滚轮浏览历史，Shift+拖动可选中文本。");
     this.print("输出过程默认展开；输入 /details 可收起或重新展开。");
-    this.print("web-search / web-fetch 结果与 Agent 工具调用可点击标题行或输入 /fold 收起、展开。");
+    this.print("每个任务的标题行（含工具调用与结果）以及 web-search / web-fetch 结果可点击或输入 /fold 收起、展开。");
     this.print(separator());
     if (this.sessions[0]) {
       const recent = this.sessions[0];
@@ -952,16 +955,32 @@ export class Tui {
 
   private beginOperation(label: string): void {
     this.busy = true;
-    this.pendingToolFolds = [];
     this.operationAbort = new AbortController();
     this.operationStartedAt = Date.now();
     this.operationLabel = label;
     this.print("");
-    this.print(styled(`[任务] ${label}`, STYLE.accent));
+    const title = styled(`[任务] ${label}`, STYLE.accent);
+    const headerIndex = this.logicalLines.length;
+    this.print(
+      `${styled("▼", STYLE.success)} ${title}  ${styled("[收起]", STYLE.bold)}`
+    );
+    const block: FoldBlock = {
+      collapsedHeader: `${styled("▶", STYLE.success)} ${title}  ${styled("[展开]", STYLE.bold)}`,
+      headerIndex,
+      bodyStart: headerIndex + 1,
+      bodyEnd: this.logicalLines.length,
+      collapsed: false
+    };
+    this.foldBlocks.push(block);
+    this.streamingFold = block;
     this.progressTimer = setInterval(() => this.render(), 1000);
   }
 
   private finishOperation(): void {
+    if (this.streamingFold) {
+      this.streamingFold.bodyEnd = this.logicalLines.length;
+      this.streamingFold = null;
+    }
     this.stopProgress();
     this.busy = false;
     this.operationAbort = undefined;
@@ -995,36 +1014,7 @@ export class Tui {
 
   private recordProcess(line: string): void {
     this.lastProcess.push(line);
-    if (!this.detailsExpanded) return;
-    if (line.startsWith("● ")) {
-      const name = line.slice(2).trim().split(/\s+/)[0] ?? line.slice(2);
-      const headerIndex = this.logicalLines.length;
-      this.print(
-        `  ${styled("▼", STYLE.success)} ${line}  ${styled("[收起]", STYLE.bold)}`
-      );
-      const block: FoldBlock = {
-        collapsedHeader: `  ${styled("▶", STYLE.success)} ● ${name}  ${styled("[展开]", STYLE.bold)}`,
-        headerIndex,
-        bodyStart: headerIndex + 1,
-        bodyEnd: headerIndex + 1,
-        collapsed: false,
-        toolName: name
-      };
-      this.foldBlocks.push(block);
-      this.pendingToolFolds.push(block);
-      return;
-    }
-    this.print(`  ${line}`);
-    const match = /^[✔✖] (\S+)/.exec(line);
-    if (!match) return;
-    const pendingIndex = this.pendingToolFolds.findIndex(
-      (block) => block.toolName === match[1]
-    );
-    if (pendingIndex < 0) return;
-    const [block] = this.pendingToolFolds.splice(pendingIndex, 1);
-    block.bodyEnd = this.logicalLines.length;
-    this.rewrap(this.terminalWidth());
-    this.render();
+    if (this.detailsExpanded) this.print(`  ${line}`);
   }
 
   private printProcessSummary(): void {
