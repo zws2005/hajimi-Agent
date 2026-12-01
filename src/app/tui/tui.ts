@@ -977,10 +977,7 @@ export class Tui {
   }
 
   private finishOperation(): void {
-    if (this.streamingFold) {
-      this.streamingFold.bodyEnd = this.logicalLines.length;
-      this.streamingFold = null;
-    }
+    this.endStreamingFold();
     this.stopProgress();
     this.busy = false;
     this.operationAbort = undefined;
@@ -1010,6 +1007,12 @@ export class Tui {
         )
       );
     }
+  }
+
+  private endStreamingFold(): void {
+    if (!this.streamingFold) return;
+    this.streamingFold.bodyEnd = this.logicalLines.length;
+    this.streamingFold = null;
   }
 
   private recordProcess(line: string): void {
@@ -1393,6 +1396,7 @@ export class Tui {
         this.operationAbort?.signal
       );
       this.printProcessSummary();
+      this.endStreamingFold();
       this.print("");
       this.print(`来源: ${result.sourceName} (${result.kind})`);
       if (result.title) this.print(`标题: ${result.title}`);
@@ -1420,6 +1424,7 @@ export class Tui {
         this.operationAbort?.signal
       );
       this.printProcessSummary();
+      this.endStreamingFold();
       this.print("");
       const body: string[] = [
         styled(`URL: ${result.finalUrl}`, STYLE.bold),
@@ -1467,6 +1472,7 @@ export class Tui {
       this.updateReadyLine();
       this.sessionPath = result.sessionPath;
       this.printProcessSummary();
+      this.endStreamingFold();
       this.print("");
       this.print(styled("● Agent 回复", STYLE.success));
       this.printBlock(result.output);
@@ -1496,6 +1502,7 @@ export class Tui {
       );
       for (const row of trace.slice(0, 3)) this.recordProcess(row);
       this.printProcessSummary();
+      this.endStreamingFold();
       this.print("");
       const body: string[] = [];
       if (response.answer) body.push(`回答: ${response.answer}`);
