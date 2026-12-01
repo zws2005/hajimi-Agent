@@ -16,7 +16,7 @@ const HELP = [
   "/history <编号>    加载指定历史会话，latest 为最近一次",
   "/provider [名称]   打开 Provider 选择列表，或直接指定名称",
   "/details [on|off|show] 展开、收起或重放输出过程",
-  "/fold [on|off|编号] 收起或展开 web-search / web-fetch 输出块",
+  "/fold [on|off|编号] 收起或展开 web-search / web-fetch 及 Agent 工具调用输出块",
   "/search <关键词>   调用 web_search",
   "/trace             查看最新 trace 最近 20 行",
   "/session           显示当前或最近一次 Agent 会话路径",
@@ -98,6 +98,7 @@ interface FoldBlock {
   bodyStart: number;
   bodyEnd: number;
   collapsed: boolean;
+  toolName?: string;
 }
 
 function extractUrl(value: string): string | undefined {
@@ -228,6 +229,7 @@ export class Tui {
   private contentLines: string[] = [];
   private contentLogical: number[] = [];
   private foldBlocks: FoldBlock[] = [];
+  private pendingToolFolds: FoldBlock[] = [];
   private lastContentStart = 0;
   private wrappedWidth = 0;
   private scrollOffset = 0;
@@ -514,6 +516,7 @@ export class Tui {
     this.contentLines = [];
     this.contentLogical = [];
     this.foldBlocks = [];
+    this.pendingToolFolds = [];
     this.scrollOffset = 0;
     this.render();
   }
@@ -722,9 +725,8 @@ export class Tui {
       }
       return;
     }
-    if (this.busy) return;
     if (onButton || row === this.terminalHeight()) {
-      this.openProviderMenu();
+      if (!this.busy) this.openProviderMenu();
       return;
     }
     this.toggleFoldAtRow(row);
@@ -913,7 +915,7 @@ export class Tui {
     this.print(`${READY_PREFIX}${this.providerLabel}`);
     this.print("全屏界面：PageUp/PageDown 或鼠标滚轮浏览历史，Shift+拖动可选中文本。");
     this.print("输出过程默认展开；输入 /details 可收起或重新展开。");
-    this.print("web-search / web-fetch 结果可点击标题行或输入 /fold 收起、展开。");
+    this.print("web-search / web-fetch 结果与 Agent 工具调用可点击标题行或输入 /fold 收起、展开。");
     this.print(separator());
     if (this.sessions[0]) {
       const recent = this.sessions[0];
@@ -950,6 +952,7 @@ export class Tui {
 
   private beginOperation(label: string): void {
     this.busy = true;
+    this.pendingToolFolds = [];
     this.operationAbort = new AbortController();
     this.operationStartedAt = Date.now();
     this.operationLabel = label;
@@ -992,7 +995,36 @@ export class Tui {
 
   private recordProcess(line: string): void {
     this.lastProcess.push(line);
-    if (this.detailsExpanded) this.print(`  ${line}`);
+    if (!this.detailsExpanded) return;
+    if (line.startsWith("● ")) {
+      const name = line.slice(2).trim().split(/\s+/)[0] ?? line.slice(2);
+      const headerIndex = this.logicalLines.length;
+      this.print(
+        `  ${styled("▼", STYLE.success)} ${line}  ${styled("[收起]", STYLE.bold)}`
+      );
+      const block: FoldBlock = {
+        collapsedHeader: `  ${styled("▶", STYLE.success)} ● ${name}  ${styled("[展开]", STYLE.bold)}`,
+        headerIndex,
+        bodyStart: headerIndex + 1,
+        bodyEnd: headerIndex + 1,
+        collapsed: false,
+        toolName: name
+      };
+      this.foldBlocks.push(block);
+      this.pendingToolFolds.push(block);
+      return;
+    }
+    this.print(`  ${line}`);
+    const match = /^[✔✖] (\S+)/.exec(line);
+    if (!match) return;
+    const pendingIndex = this.pendingToolFolds.findIndex(
+      (block) => block.toolName === match[1]
+    );
+    if (pendingIndex < 0) return;
+    const [block] = this.pendingToolFolds.splice(pendingIndex, 1);
+    block.bodyEnd = this.logicalLines.length;
+    this.rewrap(this.terminalWidth());
+    this.render();
   }
 
   private printProcessSummary(): void {
@@ -1140,7 +1172,7 @@ export class Tui {
 
   private changeFold(argument: string): void {
     if (this.foldBlocks.length === 0) {
-      this.print("[折叠] 暂无可折叠输出；运行 /search 或 /web-fetch 后会生成。");
+      this.print("[折叠] 暂无可折叠输出；运行 /search、/web-fetch 或 Agent 任务后会生成。");
       return;
     }
     const action = argument.toLowerCase();
