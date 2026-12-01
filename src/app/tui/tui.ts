@@ -16,6 +16,7 @@ const HELP = [
   "/history <编号>    加载指定历史会话，latest 为最近一次",
   "/provider [名称]   打开 Provider 选择列表，或直接指定名称",
   "/details [on|off|show] 展开、收起或重放输出过程",
+  "/fold [on|off|编号] 收起或展开 web-search / web-fetch 输出块",
   "/search <关键词>   调用 web_search",
   "/trace             查看最新 trace 最近 20 行",
   "/session           显示当前或最近一次 Agent 会话路径",
@@ -27,7 +28,7 @@ const HELP = [
 ];
 
 const COMMANDS = new Set([
-  "/help", "/crawl", "/web-fetch", "/sites", "/history", "/provider", "/details", "/search",
+  "/help", "/crawl", "/web-fetch", "/sites", "/history", "/provider", "/details", "/fold", "/search",
   "/trace", "/session", "/new", "/clear", "/quit"
 ]);
 
@@ -90,6 +91,14 @@ const WHEEL_STEP = 3;
 const HEADER_ROWS = 2;
 const FOOTER_ROWS = 4;
 const READY_PREFIX = "zws-Agent 已就绪  ";
+
+interface FoldBlock {
+  collapsedHeader: string;
+  headerIndex: number;
+  bodyStart: number;
+  bodyEnd: number;
+  collapsed: boolean;
+}
 
 function extractUrl(value: string): string | undefined {
   const embedded = value.match(/https?:\/\/[^\s<>"']+/i)?.[0];
@@ -217,6 +226,9 @@ export class Tui {
   private progressTimer?: NodeJS.Timeout;
   private logicalLines: string[] = [];
   private contentLines: string[] = [];
+  private contentLogical: number[] = [];
+  private foldBlocks: FoldBlock[] = [];
+  private lastContentStart = 0;
   private wrappedWidth = 0;
   private scrollOffset = 0;
   private mouseBuffer = "";
@@ -282,29 +294,79 @@ export class Tui {
     const before = this.contentLines.length;
     for (const row of rows) {
       const clean = sanitizeTerminalText(row);
+      const logicalIndex = this.logicalLines.length;
       this.logicalLines.push(clean);
-      this.contentLines.push(...wrapLine(clean, width));
+      const wrapped = wrapLine(clean, width);
+      this.contentLines.push(...wrapped);
+      for (let index = 0; index < wrapped.length; index += 1) {
+        this.contentLogical.push(logicalIndex);
+      }
     }
     if (this.logicalLines.length > MAX_LOGICAL_LINES) {
-      this.logicalLines.splice(0, this.logicalLines.length - MAX_LOGICAL_LINES);
-    }
-    if (this.contentLines.length > MAX_WRAPPED_LINES) {
-      this.contentLines.splice(0, this.contentLines.length - MAX_WRAPPED_LINES);
+      const removed = this.logicalLines.length - MAX_LOGICAL_LINES;
+      this.logicalLines.splice(0, removed);
+      this.shiftFolds(removed);
+      this.rewrap(width);
+    } else if (this.contentLines.length > MAX_WRAPPED_LINES) {
+      const removed = this.contentLines.length - MAX_WRAPPED_LINES;
+      this.contentLines.splice(0, removed);
+      this.contentLogical.splice(0, removed);
     }
     const added = Math.max(0, this.contentLines.length - before);
     if (this.scrollOffset > 0) this.scrollOffset += added;
   }
 
+  private shiftFolds(removed: number): void {
+    for (const block of this.foldBlocks) {
+      block.headerIndex -= removed;
+      block.bodyStart -= removed;
+      block.bodyEnd -= removed;
+    }
+    this.foldBlocks = this.foldBlocks.filter(
+      (block) => block.headerIndex >= 0 && block.bodyEnd > 0
+    );
+  }
+
+  private hiddenByFold(logicalIndex: number): boolean {
+    return this.foldBlocks.some(
+      (block) =>
+        block.collapsed &&
+        logicalIndex >= block.bodyStart &&
+        logicalIndex < block.bodyEnd
+    );
+  }
+
+  private collapsedHeaderAt(logicalIndex: number): string | undefined {
+    return this.foldBlocks.find(
+      (block) => block.collapsed && block.headerIndex === logicalIndex
+    )?.collapsedHeader;
+  }
+
   private rewrap(width: number): void {
     this.wrappedWidth = width;
     const lines: string[] = [];
-    for (const line of this.logicalLines) {
-      lines.push(...wrapLine(line, width));
+    const logical: number[] = [];
+    for (
+      let index = 0;
+      index < this.logicalLines.length;
+      index += 1
+    ) {
+      if (this.hiddenByFold(index)) continue;
+      const text =
+        this.collapsedHeaderAt(index) ?? this.logicalLines[index] ?? "";
+      const wrapped = wrapLine(text, width);
+      for (const row of wrapped) {
+        lines.push(row);
+        logical.push(index);
+      }
     }
     if (lines.length > MAX_WRAPPED_LINES) {
-      lines.splice(0, lines.length - MAX_WRAPPED_LINES);
+      const removed = lines.length - MAX_WRAPPED_LINES;
+      lines.splice(0, removed);
+      logical.splice(0, removed);
     }
     this.contentLines = lines;
+    this.contentLogical = logical;
   }
 
   private render(): void {
@@ -324,6 +386,7 @@ export class Tui {
         0,
         this.contentLines.length - contentHeight - this.scrollOffset
       );
+      this.lastContentStart = start;
       body = this.contentLines.slice(start, start + contentHeight);
       while (body.length < contentHeight) body.push("");
     }
@@ -434,6 +497,8 @@ export class Tui {
   private clearContent(): void {
     this.logicalLines = [];
     this.contentLines = [];
+    this.contentLogical = [];
+    this.foldBlocks = [];
     this.scrollOffset = 0;
     this.render();
   }
@@ -642,7 +707,28 @@ export class Tui {
     if (this.busy) return;
     if (row === 1 || row === this.terminalHeight()) {
       this.openProviderMenu();
+      return;
     }
+    this.toggleFoldAtRow(row);
+  }
+
+  private toggleFoldAtRow(row: number): void {
+    const offset = row - this.headerRows() - 1;
+    const contentIndex = this.lastContentStart + offset;
+    if (offset < 0 || contentIndex >= this.contentLogical.length) return;
+    const logicalIndex = this.contentLogical[contentIndex];
+    if (logicalIndex === undefined) return;
+    const block = this.foldBlocks.find(
+      (candidate) => candidate.headerIndex === logicalIndex
+    );
+    if (!block) return;
+    this.toggleFold(block);
+  }
+
+  private toggleFold(block: FoldBlock): void {
+    block.collapsed = !block.collapsed;
+    this.rewrap(this.terminalWidth());
+    this.render();
   }
 
   private readonly handleKeypress = (
@@ -809,6 +895,7 @@ export class Tui {
     this.print(`${READY_PREFIX}${this.providerLabel}`);
     this.print("全屏界面：PageUp/PageDown 或鼠标滚轮浏览历史，Shift+拖动可选中文本。");
     this.print("输出过程默认展开；输入 /details 可收起或重新展开。");
+    this.print("web-search / web-fetch 结果可点击标题行或输入 /fold 收起、展开。");
     this.print(separator());
     if (this.sessions[0]) {
       const recent = this.sessions[0];
@@ -957,6 +1044,11 @@ export class Tui {
       this.prompt();
       return;
     }
+    if (command === "/fold") {
+      this.changeFold(argument);
+      this.prompt();
+      return;
+    }
     if (command === "/provider") {
       this.changeProvider(argument);
       this.prompt();
@@ -1026,6 +1118,63 @@ export class Tui {
       }
       return;
     }
+  }
+
+  private changeFold(argument: string): void {
+    if (this.foldBlocks.length === 0) {
+      this.print("[折叠] 暂无可折叠输出；运行 /search 或 /web-fetch 后会生成。");
+      return;
+    }
+    const action = argument.toLowerCase();
+    if (/^\d+$/.test(action)) {
+      const index = Number(action) - 1;
+      const block = this.foldBlocks[index];
+      if (!block) {
+        this.print(
+          `[折叠] 编号超出范围：${action}（共 ${this.foldBlocks.length} 块）`
+        );
+        return;
+      }
+      this.toggleFold(block);
+      this.print(`[折叠] 第 ${index + 1} 块已${block.collapsed ? "收起" : "展开"}`);
+      return;
+    }
+    let collapse: boolean;
+    if (!action) {
+      collapse = this.foldBlocks.some((block) => !block.collapsed);
+    } else if (action === "off" || action === "collapse" || action === "hide") {
+      collapse = true;
+    } else if (action === "on" || action === "expand" || action === "show") {
+      collapse = false;
+    } else {
+      this.print("用法: /fold [on|off|编号]");
+      return;
+    }
+    this.foldBlocks.forEach((block) => {
+      block.collapsed = collapse;
+    });
+    this.rewrap(this.terminalWidth());
+    this.print(
+      `[折叠] 已${collapse ? "收起" : "展开"}全部 ${this.foldBlocks.length} 个输出块`
+    );
+  }
+
+  private printFoldBlock(
+    expandedHeader: string,
+    collapsedHeader: string,
+    body: string[]
+  ): void {
+    const headerIndex = this.logicalLines.length;
+    this.print(expandedHeader);
+    if (body.length > 0) this.print(body.join("\n"));
+    this.foldBlocks.push({
+      collapsedHeader,
+      headerIndex,
+      bodyStart: headerIndex + 1,
+      bodyEnd: this.logicalLines.length,
+      collapsed: false
+    });
+    this.render();
   }
 
   private changeDetails(argument: string): void {
@@ -1232,18 +1381,26 @@ export class Tui {
       );
       this.printProcessSummary();
       this.print("");
-      this.print(styled(`URL: ${result.finalUrl}`, STYLE.bold));
-      this.print(`状态: ${result.status}`);
-      this.print(`类型: ${result.contentType || "unknown"}`);
-      if (result.title) this.print(`标题: ${result.title}`);
-      if (result.description) this.print(`摘要: ${result.description}`);
-      if (result.language) this.print(`语言: ${result.language}`);
-      this.print(
+      const body: string[] = [
+        styled(`URL: ${result.finalUrl}`, STYLE.bold),
+        `状态: ${result.status}`,
+        `类型: ${result.contentType || "unknown"}`
+      ];
+      if (result.title) body.push(`标题: ${result.title}`);
+      if (result.description) body.push(`摘要: ${result.description}`);
+      if (result.language) body.push(`语言: ${result.language}`);
+      body.push(
         `长度: ${result.contentLength}${result.truncated ? "（已截断）" : ""}`
       );
-      this.print("");
-      this.print(styled("正文:", STYLE.accent));
-      this.printBlock(result.content || "(无正文)");
+      body.push("");
+      body.push(styled("正文:", STYLE.accent));
+      body.push(result.content || "(无正文)");
+      const label = styled(`[web-fetch] ${result.finalUrl}`, STYLE.accent);
+      this.printFoldBlock(
+        `▼ ${label} · ${result.contentLength} 字符（点击收起）`,
+        `▶ ${label} · ${result.contentLength} 字符 · 点击展开`,
+        body
+      );
     } catch (error) {
       this.printOperationError("web-fetch 已取消", "web-fetch 失败", error);
     } finally {
@@ -1299,13 +1456,22 @@ export class Tui {
       for (const row of trace.slice(0, 3)) this.recordProcess(row);
       this.printProcessSummary();
       this.print("");
-      this.print(styled(`[${response.provider}] ${response.query}`, STYLE.accent));
-      if (response.answer) this.print(`回答: ${response.answer}`);
+      const body: string[] = [];
+      if (response.answer) body.push(`回答: ${response.answer}`);
       response.results.forEach((result, index) => {
-        this.print(`${index + 1}. ${styled(result.title, STYLE.bold)}`);
-        this.print(`   ${result.url}`);
-        if (result.snippet) this.print(`   ${result.snippet}`);
+        body.push(`${index + 1}. ${styled(result.title, STYLE.bold)}`);
+        body.push(`   ${result.url}`);
+        if (result.snippet) body.push(`   ${result.snippet}`);
       });
+      const label = styled(
+        `[web-search] ${response.provider} · ${response.query}`,
+        STYLE.accent
+      );
+      this.printFoldBlock(
+        `▼ ${label} · ${response.results.length} 条结果（点击收起）`,
+        `▶ ${label} · ${response.results.length} 条结果 · 点击展开`,
+        body
+      );
       this.print(
         styled(`搜索完成: ${response.results.length} 条结果`, STYLE.success)
       );

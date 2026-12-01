@@ -74,6 +74,8 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 内容超过会话区高度时，可用 `PageUp`/`PageDown` 或鼠标滚轮滚动。
 顶部居中显示吉祥物图标，由 `logo.ts` 中的 32×32 像素数据以真彩色半块字符绘制，
 背景透明且只保留角色；终端高度不足 24 行或宽度不足 36 列时自动隐藏，布局回退为无图标版本。
+`/search` 和 `/web-fetch` 的结果显示为可折叠输出块：标题行以 `▼`/`▶` 标记，
+点击标题行或输入 `/fold [on|off|编号]` 收起、展开；收起时只保留一行摘要。
 关键信息用加粗和颜色标注：任务标题青色，错误红色，警告黄色，完成提示绿色，
 采集输出路径和 Agent 回复标题高亮。终端字号由终端本身控制，TUI 不做修改。
 顶部标题栏的 `[ 模型: … ]` 是可点击按钮：点击打开 Provider 选择列表，
@@ -95,6 +97,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 | `/history <编号\|latest>` | 加载历史会话 |
 | `/provider [auto\|bailian\|deepseek\|demo]` | 打开 Provider 选择列表，或直接指定 |
 | `/details [on\|off\|show]` | 切换过程显示或重放最近一次过程 |
+| `/fold [on\|off\|编号]` | 收起或展开 `/search`、`/web-fetch` 输出块，也可点击标题行 |
 | `/search <关键词>` | 直接执行 Web Search |
 | `/trace` | 显示最新 trace 文件最近 20 行 |
 | `/session` | 显示最近一次 Agent Session 路径 |
@@ -103,7 +106,8 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 
 `Esc` 清空输入，左右键/Home/End 移动光标，上下键浏览命令历史，
 `PageUp`/`PageDown` 或鼠标滚轮滚动内容区，`Ctrl+L` 清空内容区，点击顶部 `[ 模型: … ]` 按钮打开 Provider 选择列表
-（上下键选择、回车确认、Esc 取消），`Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
+（上下键选择、回车确认、Esc 取消），点击 `/search`、`/web-fetch` 输出的标题行可收起或展开该块，
+`Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
 
 ## 7. Agent 执行流程
 
@@ -169,6 +173,8 @@ providerMenuFirstRow: number // 选择列表第一行在屏幕上的行号，用
 sessionPath: string
 logicalLines: string[]   // 未换行的输出
 contentLines: string[]   // 按当前宽度换行后的输出
+contentLogical: number[] // contentLines 每一行对应的 logicalLines 下标
+foldBlocks: FoldBlock[]  // web-search / web-fetch 可折叠输出块
 scrollOffset: number     // 距离底部的行数
 ```
 
