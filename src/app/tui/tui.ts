@@ -1282,7 +1282,7 @@ export class Tui {
       this.updateReadyLine();
       this.print(
         styled(
-          "已恢复自动选择：优先百炼，其次 DeepSeek，最后 demo。",
+          "已恢复自动选择：优先 DeepSeek，其次百炼，最后 demo。",
           STYLE.success
         )
       );
