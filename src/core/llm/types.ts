@@ -26,9 +26,21 @@ export interface LlmRequest {
   signal: AbortSignal;
 }
 
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+/** Token usage summed over every model call in one agent turn. */
+export interface TurnTokenUsage extends TokenUsage {
+  calls: number;
+}
+
 export interface LlmResponse {
   content: string;
   toolCalls: readonly ToolCall[];
+  usage?: TokenUsage;
 }
 
 export interface LlmProvider {

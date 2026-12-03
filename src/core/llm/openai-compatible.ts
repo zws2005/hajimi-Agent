@@ -1,4 +1,11 @@
-import type { ChatMessage, LlmProvider, LlmRequest, LlmResponse, ToolCall } from "./types";
+import type {
+  ChatMessage,
+  LlmProvider,
+  LlmRequest,
+  LlmResponse,
+  TokenUsage,
+  ToolCall
+} from "./types";
 
 export interface OpenAiCompatibleOptions {
   name: string;
@@ -18,9 +25,27 @@ interface ApiMessage {
   tool_calls?: ApiToolCall[];
 }
 
+interface ApiUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+}
+
 interface ApiResponse {
   choices?: Array<{ message?: ApiMessage }>;
+  usage?: ApiUsage;
   error?: { message?: string };
+}
+
+function parseUsage(raw: ApiUsage | undefined): TokenUsage | undefined {
+  if (!raw) return undefined;
+  const promptTokens = raw.prompt_tokens ?? 0;
+  const completionTokens = raw.completion_tokens ?? 0;
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: raw.total_tokens ?? promptTokens + completionTokens
+  };
 }
 
 function parseArguments(raw: string | undefined): Record<string, unknown> {
@@ -108,6 +133,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       arguments: parseArguments(call.function?.arguments)
     }));
 
-    return { content: message.content ?? "", toolCalls };
+    const usage = parseUsage(data.usage);
+    return {
+      content: message.content ?? "",
+      toolCalls,
+      ...(usage ? { usage } : {})
+    };
   }
 }

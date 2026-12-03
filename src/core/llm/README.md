@@ -46,9 +46,16 @@ export interface LlmRequest {
   signal: AbortSignal;
 }
 
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface LlmResponse {
   content: string;
   toolCalls: readonly ToolCall[];
+  usage?: TokenUsage;
 }
 
 export interface LlmProvider {
@@ -56,6 +63,8 @@ export interface LlmProvider {
   complete(request: LlmRequest): Promise<LlmResponse>;
 }
 ```
+
+OpenAI 兼容接口返回的 `usage` 会被解析为 `TokenUsage`，AgentLoop 再按轮次累加。没有返回用量的 Provider（例如 demo）会省略该字段。
 
 当前 AgentLoop 只依赖 `LlmProvider.complete()`，因此新增 Provider 时只需要实现一个方法。
 

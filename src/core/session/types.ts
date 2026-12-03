@@ -1,5 +1,5 @@
 import type { ToolExecutionResult } from "../agent/types";
-import type { ChatMessage, ToolCall } from "../llm/types";
+import type { ChatMessage, ToolCall, TurnTokenUsage } from "../llm/types";
 
 export interface SessionHeader {
   id: string;
@@ -14,6 +14,6 @@ export type SessionEventPayload =
   | { type: "assistant/message"; message: ChatMessage }
   | { type: "tool/call"; call: ToolCall }
   | { type: "tool/result"; result: ToolExecutionResult }
-  | { type: "turn/end"; turnId: string; output: string; steps: number };
+  | { type: "turn/end"; turnId: string; output: string; steps: number; usage?: TurnTokenUsage };
 
 export type SessionRecord = SessionEventPayload & { at: string };

@@ -410,6 +410,63 @@ test("agent loop executes independent tool calls in parallel", async () => {
   }
 });
 
+test("agent loop sums token usage across model calls", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-usage-test-"));
+  try {
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "usage",
+      async complete() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "usage-call", name: "echo", arguments: { text: "hi" } }],
+            usage: { promptTokens: 100, completionTokens: 10, totalTokens: 110 }
+          };
+        }
+        return {
+          content: "done",
+          toolCalls: [],
+          usage: { promptTokens: 130, completionTokens: 20, totalTokens: 150 }
+        };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 3,
+      sessionDirectory: directory
+    }).run("count usage");
+
+    assert.deepEqual(result.usage, {
+      promptTokens: 230,
+      completionTokens: 30,
+      totalTokens: 260,
+      calls: 2
+    });
+    const end = result.session.records.find((record) => record.type === "turn/end");
+    assert.ok(end && end.type === "turn/end");
+    assert.deepEqual(end.usage, {
+      promptTokens: 230,
+      completionTokens: 30,
+      totalTokens: 260,
+      calls: 2
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("session persists core events", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-session-test-"));
   try {

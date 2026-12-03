@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ToolExecutionResult, ToolRegistry } from "../agent";
 import type { LlmProvider } from "../llm";
-import type { ChatMessage, ToolCall } from "../llm/types";
+import type { ChatMessage, TokenUsage, ToolCall, TurnTokenUsage } from "../llm/types";
 import { PluginRegistry } from "../plugins/providers/deepseek";
 import type { AgentPlugin } from "../plugins/providers/deepseek";
 import { SessionLog } from "../session";
@@ -26,6 +26,7 @@ export interface AgentRunResult {
   session: SessionLog;
   logPath: string;
   messages: ChatMessage[];
+  usage: TurnTokenUsage;
 }
 
 const DEFAULT_SYSTEM_PROMPT = `你是一个网页爬虫 Agent。
@@ -144,6 +145,19 @@ export class AgentLoop {
       ...history.messages,
       userMessage
     ];
+    const usage: TurnTokenUsage = {
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      calls: 0
+    };
+    const accumulateUsage = (response: { usage?: TokenUsage }): void => {
+      usage.calls += 1;
+      if (!response.usage) return;
+      usage.promptTokens += response.usage.promptTokens;
+      usage.completionTokens += response.usage.completionTokens;
+      usage.totalTokens += response.usage.totalTokens;
+    };
 
     session.append({ type: "turn/start", turnId, input });
     session.append({ type: "user/message", message: userMessage });
@@ -161,6 +175,7 @@ export class AgentLoop {
           tools: this.tools.schemas(),
           signal
         });
+        accumulateUsage(response);
         const assistant: ChatMessage = {
           role: "assistant",
           content: response.content,
@@ -170,11 +185,24 @@ export class AgentLoop {
         session.append({ type: "assistant/message", message: assistant });
 
         if (response.toolCalls.length === 0) {
-          session.append({ type: "turn/end", turnId, output: response.content, steps: step });
+          session.append({
+            type: "turn/end",
+            turnId,
+            output: response.content,
+            steps: step,
+            usage: { ...usage }
+          });
           await plugins.emit("after-turn", { output: response.content, steps: step });
           const logPath = await session.persist(this.sessionDirectory);
           persisted = true;
-          return { output: response.content, steps: step, session, logPath, messages };
+          return {
+            output: response.content,
+            steps: step,
+            session,
+            logPath,
+            messages,
+            usage
+          };
         }
 
         for (const call of response.toolCalls) {
@@ -210,6 +238,7 @@ export class AgentLoop {
         tools: [],
         signal
       });
+      accumulateUsage(summaryResponse);
       const summary = summaryResponse.content.trim()
         ? summaryResponse.content
         : "已达到工具调用步数上限，未能生成最终总结。";
@@ -220,12 +249,20 @@ export class AgentLoop {
         type: "turn/end",
         turnId,
         output: summary,
-        steps: this.maxSteps
+        steps: this.maxSteps,
+        usage: { ...usage }
       });
       await plugins.emit("after-turn", { output: summary, steps: this.maxSteps });
       const logPath = await session.persist(this.sessionDirectory);
       persisted = true;
-      return { output: summary, steps: this.maxSteps, session, logPath, messages };
+      return {
+        output: summary,
+        steps: this.maxSteps,
+        session,
+        logPath,
+        messages,
+        usage
+      };
     } catch (error) {
       if (!persisted) {
         await session.persist(this.sessionDirectory).catch(() => undefined);

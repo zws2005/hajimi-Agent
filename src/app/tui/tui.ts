@@ -2,7 +2,7 @@ import readline from "node:readline";
 import { PassThrough } from "node:stream";
 import { sanitizeTerminalText } from "../../utils/normalize";
 import type { AppRuntime, SessionSummary } from "../runtime";
-import type { ChatMessage } from "../../core/llm";
+import type { ChatMessage, TurnTokenUsage } from "../../core/llm";
 import { LOGO_ROWS, LOGO_WIDTH } from "./logo";
 
 const HELP = [
@@ -85,6 +85,15 @@ function renderStyles(value: string): string {
     }
   }
   return hasStyle ? `${result}${ANSI.reset}` : result;
+}
+
+function formatTokenUsage(usage: TurnTokenUsage): string {
+  if (usage.calls === 0) return "0";
+  if (usage.totalTokens === 0) return "未提供";
+  const format = (value: number): string => value.toLocaleString("zh-CN");
+  return `${format(usage.totalTokens)}（输入 ${format(
+    usage.promptTokens
+  )} / 输出 ${format(usage.completionTokens)}）`;
 }
 
 const MAX_LOGICAL_LINES = 20_000;
@@ -1490,7 +1499,7 @@ export class Tui {
       this.print("");
       this.print(
         styled(
-          `本轮完成 · ${result.steps} steps · 上下文 ${this.conversation.length} 条消息 · ${result.provider}/${result.model}`,
+          `本轮完成 · ${result.steps} steps · tokens ${formatTokenUsage(result.usage)} · 上下文 ${this.conversation.length} 条消息 · ${result.provider}/${result.model}`,
           STYLE.dim
         )
       );

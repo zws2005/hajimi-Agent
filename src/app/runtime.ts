@@ -5,7 +5,8 @@ import { createCrawlerTools } from "../core/agent-loop/crawler-tools";
 import {
   selectProvider,
   type ChatMessage,
-  type SelectProviderOptions
+  type SelectProviderOptions,
+  type TurnTokenUsage
 } from "../core/llm";
 import type { SessionRecord } from "../core/session/types";
 import { WebSearchService, type SearchResponse } from "../core/websearch";
@@ -30,6 +31,7 @@ export interface AgentRunSummary {
   provider: string;
   model: string;
   messages: ChatMessage[];
+  usage: TurnTokenUsage;
 }
 
 export interface SessionSummary {
@@ -204,7 +206,8 @@ export class AppRuntime {
         provider: provider.name,
         model,
         steps: result.steps,
-        session: result.logPath
+        session: result.logPath,
+        usage: result.usage
       });
       return {
         output: result.output,
@@ -212,7 +215,8 @@ export class AppRuntime {
         sessionPath: result.logPath,
         provider: provider.name,
         model,
-        messages: result.messages.filter((message) => message.role !== "system")
+        messages: result.messages.filter((message) => message.role !== "system"),
+        usage: result.usage
       };
     } catch (error) {
       await this.trace.record("agent/error", {
