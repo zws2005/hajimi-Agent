@@ -15,7 +15,7 @@ const HELP = [
   "/history           查看最近 Agent 会话",
   "/history <编号>    加载指定历史会话，latest 为最近一次",
   "/provider [名称]   打开 Provider 选择列表，或直接指定名称",
-  "/details [on|off|show] 展开、收起或重放输出过程",
+  "/details [on|off|show] 展开、收起或重放输出过程（默认展开）",
   "/fold [on|off|编号] 收起或展开任务以及 web-search / web-fetch 输出块",
   "/search <关键词>   调用 web_search",
   "/trace             查看最新 trace 最近 20 行",
@@ -24,6 +24,8 @@ const HELP = [
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
+  "Shift+拖动         选中并复制文本",
+  "点击任务标题行     收起或展开任务及 web-search / web-fetch 结果（同 /fold）",
   "点击顶部 [ 模型 ]   打开列表并点击对应行切换"
 ];
 
@@ -917,9 +919,6 @@ export class Tui {
   private printHeader(): void {
     this.print(`${READY_PREFIX}${this.providerLabel}`);
     this.print("你好，我是哈吉米，可以帮你采集网页、评论和联网检索。");
-    this.print("全屏界面：PageUp/PageDown 或鼠标滚轮浏览历史，Shift+拖动可选中文本。");
-    this.print("输出过程默认展开；输入 /details 可收起或重新展开。");
-    this.print("每个任务的标题行（含工具调用与结果）以及 web-search / web-fetch 结果可点击或输入 /fold 收起、展开。");
     this.print(separator());
     if (this.sessions[0]) {
       const recent = this.sessions[0];
@@ -927,11 +926,10 @@ export class Tui {
         "zh-CN"
       );
       this.print(`最近会话: ${time} · ${recent.input || "(无输入摘要)"}`);
-      this.print("输入 /history 查看列表，或 /history 1 加载最近记录。");
     } else {
       this.print("暂无历史 Agent 会话。");
     }
-    this.print("点击顶部 [ 模型: … ] 按钮或输入 /provider 切换模型；输入 /help 查看命令。");
+    this.print("输入 /help 查看命令与操作说明。");
     this.print(separator());
   }
 
