@@ -18,7 +18,7 @@ export function selectProvider(options: SelectProviderOptions = {}): LlmProvider
 
   const bailianKey = env.DASHSCOPE_API_KEY ?? env.BAILIAN_API_KEY;
   const deepseekKey = env.DEEPSEEK_API_KEY;
-  const provider = options.provider ?? (bailianKey ? "bailian" : deepseekKey ? "deepseek" : "demo");
+  const provider = options.provider ?? (deepseekKey ? "deepseek" : bailianKey ? "bailian" : "demo");
 
   if (provider === "bailian") {
     if (!bailianKey) {

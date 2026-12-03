@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { selectProvider } from "../src/core/llm";
 
-test("selects Bailian by default when DASHSCOPE_API_KEY is present", () => {
+test("selects DeepSeek by default when both API keys are present", () => {
+  const provider = selectProvider({
+    env: { DASHSCOPE_API_KEY: "test-key", DEEPSEEK_API_KEY: "test-key" }
+  });
+  assert.equal(provider.name, "deepseek");
+});
+
+test("selects Bailian when only DASHSCOPE_API_KEY is present", () => {
   const provider = selectProvider({
     env: { DASHSCOPE_API_KEY: "test-key" }
   });

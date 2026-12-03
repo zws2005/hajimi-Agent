@@ -110,8 +110,8 @@ DASHSCOPE_MODEL=qwen-plus
 `selectProvider()` 的优先级：
 
 1. 显式 `--provider` 或 TUI 中的 `/provider`
-2. 存在 `DASHSCOPE_API_KEY` 时选择 `bailian`
-3. 存在 `DEEPSEEK_API_KEY` 时选择 `deepseek`
+2. 存在 `DEEPSEEK_API_KEY` 时选择 `deepseek`
+3. 存在 `DASHSCOPE_API_KEY` 时选择 `bailian`
 4. 否则使用 `demo`
 
 TUI 中点击标题栏的 `[ 模型: … ]` 按钮或输入 `/provider`
