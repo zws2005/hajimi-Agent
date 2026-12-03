@@ -402,12 +402,8 @@ export class Tui {
       this.providerMenuIndex >= 0
         ? this.menuInputLine(columns)
         : this.inputLine(columns);
-    const logo = this.logoRows();
-    const logoPad = " ".repeat(
-      Math.max(0, Math.floor((columns - LOGO_WIDTH) / 2))
-    );
     const screen = [
-      ...logo.map((row) => `${logoPad}${row}`),
+      ...this.heroRows(columns),
       this.headerLine(columns),
       `${ANSI.dim}${"─".repeat(columns)}${ANSI.reset}`,
       ...body.map((row) => renderStyles(truncateToWidth(row, columns))),
@@ -448,7 +444,7 @@ export class Tui {
   }
 
   private headerRow(): number {
-    return this.logoRows().length + 1;
+    return this.heroRows(this.terminalWidth()).length + 1;
   }
 
   private onProviderButton(column: number, columns: number): boolean {
@@ -484,8 +480,34 @@ export class Tui {
       : [];
   }
 
+  private introRows(width: number): string[] {
+    return [
+      `${READY_PREFIX}${this.providerLabel}`,
+      "你好，我是哈吉米，可以帮你采集网页、评论和联网检索。"
+    ].flatMap((line) => wrapLine(line, width));
+  }
+
+  private heroRows(columns: number): readonly string[] {
+    const logo = this.logoRows();
+    const indent = " ";
+    const introOnly = () =>
+      this.introRows(columns - displayWidth(indent)).map(
+        (row) => `${indent}${row}`
+      );
+    if (logo.length === 0) return introOnly();
+    const gap = "   ";
+    const introWidth =
+      columns - displayWidth(indent) - LOGO_WIDTH - displayWidth(gap);
+    if (introWidth < 16) return introOnly();
+    const intro = this.introRows(introWidth);
+    const top = Math.max(0, Math.floor((logo.length - intro.length) / 2));
+    return logo.map(
+      (row, index) => `${indent}${row}${gap}${intro[index - top] ?? ""}`
+    );
+  }
+
   private headerRows(): number {
-    return this.logoRows().length + HEADER_ROWS;
+    return this.heroRows(this.terminalWidth()).length + HEADER_ROWS;
   }
 
   private contentHeight(): number {
@@ -917,9 +939,6 @@ export class Tui {
   }
 
   private printHeader(): void {
-    this.print(`${READY_PREFIX}${this.providerLabel}`);
-    this.print("你好，我是哈吉米，可以帮你采集网页、评论和联网检索。");
-    this.print(separator());
     if (this.sessions[0]) {
       const recent = this.sessions[0];
       const time = new Date(recent.createdAt || recent.updatedAt).toLocaleString(
@@ -931,17 +950,6 @@ export class Tui {
     }
     this.print("输入 /help 查看命令与操作说明。");
     this.print(separator());
-  }
-
-  private updateReadyLine(): void {
-    const text = `${READY_PREFIX}${this.providerLabel}`;
-    for (let index = this.logicalLines.length - 1; index >= 0; index -= 1) {
-      if (!this.logicalLines[index].startsWith(READY_PREFIX)) continue;
-      if (this.logicalLines[index] === text) return;
-      this.logicalLines[index] = text;
-      this.rewrap(this.terminalWidth());
-      return;
-    }
   }
 
   private async refreshSessions(): Promise<void> {
@@ -1279,7 +1287,6 @@ export class Tui {
     if (name === "auto") {
       this.providerOverride = "";
       this.providerLabel = "provider: auto";
-      this.updateReadyLine();
       this.print(
         styled(
           "已恢复自动选择：优先 DeepSeek，其次百炼，最后 demo。",
@@ -1296,7 +1303,6 @@ export class Tui {
           : "";
     this.providerOverride = name;
     this.providerLabel = `provider: ${name}`;
-    this.updateReadyLine();
     this.print(styled(`已切换 Provider: ${name}，下一条自然语言任务生效。`, STYLE.success));
     if (missing) {
       this.print(
@@ -1475,7 +1481,6 @@ export class Tui {
       );
       this.conversation = result.messages;
       this.providerLabel = `${result.provider}/${result.model}`;
-      this.updateReadyLine();
       this.sessionPath = result.sessionPath;
       this.printProcessSummary();
       this.endStreamingFold();
