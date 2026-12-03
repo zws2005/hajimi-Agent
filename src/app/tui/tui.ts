@@ -303,6 +303,41 @@ export class Tui {
     this.print(text);
   }
 
+  private printBorderedBlock(
+    title: string,
+    body: readonly string[],
+    footer: readonly string[] = []
+  ): void {
+    const columns = Math.max(20, this.terminalWidth());
+    const innerWidth = Math.max(4, columns - 4);
+    const label = ` ${title} `;
+    const fill = Math.max(
+      0,
+      columns -
+        displayWidth("╭─") -
+        displayWidth(label) -
+        displayWidth("╮")
+    );
+    this.print(
+      `${STYLE.accent}╭─${STYLE.reset}${label}${STYLE.accent}${"─".repeat(fill)}╮${STYLE.reset}`
+    );
+    const emit = (line: string): void => {
+      for (const wrapped of wrapLine(line, innerWidth)) {
+        const padding = " ".repeat(
+          Math.max(0, innerWidth - displayWidth(wrapped))
+        );
+        this.print(
+          `${STYLE.accent}│${STYLE.reset} ${wrapped}${padding} ${STYLE.accent}│${STYLE.reset}`
+        );
+      }
+    };
+    for (const line of body) emit(line);
+    for (const line of footer) emit(line);
+    this.print(
+      `${STYLE.accent}╰${"─".repeat(columns - 2)}╯${STYLE.reset}`
+    );
+  }
+
   private appendText(text: string): void {
     const width = this.terminalWidth();
     if (this.wrappedWidth !== width) this.rewrap(width);
@@ -496,11 +531,27 @@ export class Tui {
     ].flatMap((line) => wrapLine(line, width));
   }
 
+  private introBoxRows(width: number): string[] {
+    const boxWidth = Math.max(6, width);
+    const innerWidth = Math.max(1, boxWidth - 4);
+    const border = (content: string): string =>
+      `${ANSI.cyan}${content}${ANSI.reset}`;
+    const top = border(`╭${"─".repeat(boxWidth - 2)}╮`);
+    const bottom = border(`╰${"─".repeat(boxWidth - 2)}╯`);
+    const body = this.introRows(innerWidth).map((line) => {
+      const padding = " ".repeat(
+        Math.max(0, innerWidth - displayWidth(line))
+      );
+      return `${border("│")} ${line}${padding} ${border("│")}`;
+    });
+    return [top, ...body, bottom];
+  }
+
   private heroRows(columns: number): readonly string[] {
     const logo = this.logoRows();
     const indent = " ";
     const introOnly = () =>
-      this.introRows(columns - displayWidth(indent)).map(
+      this.introBoxRows(columns - displayWidth(indent) * 2).map(
         (row) => `${indent}${row}`
       );
     if (logo.length === 0) return introOnly();
@@ -508,7 +559,7 @@ export class Tui {
     const introWidth =
       columns - displayWidth(indent) - LOGO_WIDTH - displayWidth(gap);
     if (introWidth < 16) return introOnly();
-    const intro = this.introRows(introWidth);
+    const intro = this.introBoxRows(introWidth);
     const top = Math.max(0, Math.floor((logo.length - intro.length) / 2));
     return logo.map(
       (row, index) => `${indent}${row}${gap}${intro[index - top] ?? ""}`
@@ -1494,16 +1545,19 @@ export class Tui {
       this.printProcessSummary();
       this.endStreamingFold();
       this.print("");
-      this.print(styled("● 哈吉米 回复", STYLE.success));
-      this.printBlock(result.output);
-      this.print("");
-      this.print(
-        styled(
-          `本轮完成 · ${result.steps} steps · tokens ${formatTokenUsage(result.usage)} · 上下文 ${this.conversation.length} 条消息 · ${result.provider}/${result.model}`,
-          STYLE.dim
-        )
+      this.printBorderedBlock(
+        styled("● 哈吉米 回复", STYLE.success),
+        result.output.replace(/\r\n/g, "\n").split("\n"),
+        [
+          "",
+          styled(
+            `本轮完成 · ${result.steps} steps · tokens ${formatTokenUsage(result.usage)} · 上下文 ${this.conversation.length} 条消息 · ${result.provider}/${result.model}`,
+            STYLE.dim
+          ),
+          `会话: ${result.sessionPath}`
+        ]
       );
-      this.print(`会话: ${result.sessionPath}`);
+      this.print("");
     } catch (error) {
       this.printOperationError("哈吉米 已取消", "哈吉米 失败", error);
     } finally {
