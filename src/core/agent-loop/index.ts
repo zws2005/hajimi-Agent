@@ -182,7 +182,33 @@ export class AgentLoop {
         }
       }
 
-      throw new Error(`agent exceeded maximum steps: ${this.maxSteps}`);
+      if (signal.aborted) throw new Error("agent run cancelled");
+      const summaryInstruction: ChatMessage = {
+        role: "user",
+        content:
+          "已达到工具调用步数上限。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。"
+      };
+      const summaryResponse = await this.provider.complete({
+        messages: [...messages, summaryInstruction],
+        tools: [],
+        signal
+      });
+      const summary = summaryResponse.content.trim()
+        ? summaryResponse.content
+        : "已达到工具调用步数上限，未能生成最终总结。";
+      const assistant: ChatMessage = { role: "assistant", content: summary };
+      messages.push(assistant);
+      session.append({ type: "assistant/message", message: assistant });
+      session.append({
+        type: "turn/end",
+        turnId,
+        output: summary,
+        steps: this.maxSteps
+      });
+      await plugins.emit("after-turn", { output: summary, steps: this.maxSteps });
+      const logPath = await session.persist(this.sessionDirectory);
+      persisted = true;
+      return { output: summary, steps: this.maxSteps, session, logPath, messages };
     } catch (error) {
       if (!persisted) {
         await session.persist(this.sessionDirectory).catch(() => undefined);

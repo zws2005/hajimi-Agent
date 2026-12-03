@@ -168,9 +168,25 @@ test("agent loop trims old history at turn boundaries to fit the context budget"
 });
 
 
-test("persists the session when an agent run fails", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fail-test-"));
+test("agent loop asks for a final summary when it reaches the maximum steps", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-max-steps-test-"));
   try {
+    const requests: LlmRequest[] = [];
+    const provider: LlmProvider = {
+      name: "bounded",
+      async complete(request) {
+        requests.push({ ...request, messages: [...request.messages] });
+        if (request.tools.length === 0) {
+          return { content: "基于已收集结果的总结", toolCalls: [] };
+        }
+        return {
+          content: "",
+          toolCalls: [
+            { id: `call-${requests.length}`, name: "echo", arguments: { text: "hello" } }
+          ]
+        };
+      }
+    };
     const tools = new ToolRegistry().register({
       name: "echo",
       description: "echo input",
@@ -179,13 +195,41 @@ test("persists the session when an agent run fails", async () => {
         return { echoed: args.text };
       }
     });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 2,
+      sessionDirectory: directory
+    }).run("keep calling tools");
+
+    assert.equal(result.output, "基于已收集结果的总结");
+    assert.equal(result.steps, 2);
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2]?.tools.length, 0);
+    const summaryMessages = requests[2]!.messages;
+    assert.match(
+      summaryMessages[summaryMessages.length - 1]?.content ?? "",
+      /最终总结/
+    );
+    assert.ok(summaryMessages.some((message) => message.role === "tool"));
+    assert.equal(
+      result.session.records[result.session.records.length - 1]?.type,
+      "turn/end"
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("persists the session when an agent run fails", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fail-test-"));
+  try {
     const provider: LlmProvider = {
-      name: "loop",
+      name: "broken",
       async complete() {
-        return {
-          content: "",
-          toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
-        };
+        throw new Error("provider unavailable");
       }
     };
 
@@ -193,11 +237,10 @@ test("persists the session when an agent run fails", async () => {
       () =>
         new AgentLoop({
           provider,
-          tools,
-          maxSteps: 2,
+          tools: new ToolRegistry(),
           sessionDirectory: directory
-        }).run("loop forever"),
-      /maximum steps/
+        }).run("fail"),
+      /provider unavailable/
     );
 
     const files = await readdir(directory);
@@ -207,7 +250,6 @@ test("persists the session when an agent run fails", async () => {
       .split("\n")
       .map((line) => JSON.parse(line) as { type: string });
     assert.equal(records[0]?.type, "session/created");
-    assert.ok(records.some((record) => record.type === "tool/call"));
     assert.ok(!records.some((record) => record.type === "turn/end"));
   } finally {
     await rm(directory, { recursive: true, force: true });
