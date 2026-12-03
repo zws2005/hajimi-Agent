@@ -51,12 +51,13 @@ export class ToolRegistry {
     try {
       if (context.signal.aborted) throw new Error("tool execution cancelled");
       const content = serialize(await tool.execute(call.arguments, context));
+      const maxResultChars = tool.maxResultChars ?? MAX_RESULT_CHARS;
       return {
         callId: call.id,
         name: call.name,
         content:
-          content.length > MAX_RESULT_CHARS
-            ? `${content.slice(0, MAX_RESULT_CHARS)}\n...[truncated]`
+          content.length > maxResultChars
+            ? `${content.slice(0, maxResultChars)}\n...[truncated]`
             : content,
         isError: false,
         durationMs: Date.now() - startedAt

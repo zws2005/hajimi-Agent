@@ -76,7 +76,7 @@ export class TavilyWebFetchProvider implements WebFetchProvider {
         `Tavily extract returned no content${failure?.error ? `: ${failure.error}` : ""}`
       );
     }
-    const maxChars = options.maxChars ?? 20_000;
+    const maxChars = options.maxChars ?? 40_000;
     return {
       provider: this.name,
       requestedUrl: url,
@@ -94,7 +94,7 @@ export class TavilyWebFetchProvider implements WebFetchProvider {
       images: (result?.images ?? [])
         .filter((image): image is string => typeof image === "string")
         .filter(Boolean)
-        .slice(0, 100)
+        .slice(0, 50)
         .map((imageUrl) => ({ alt: "", url: imageUrl })),
       contentLength: content.length,
       truncated: content.length > maxChars,

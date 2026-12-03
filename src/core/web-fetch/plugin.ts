@@ -28,7 +28,8 @@ export function createWebFetchPlugin(
       context.tools.register({
         name: "web_fetch",
         description:
-          "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。",
+          "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。同一 URL 不要重复抓取；结果最多约 60000 字符。",
+        maxResultChars: 60_000,
         parameters: {
           type: "object",
           properties: {
@@ -40,7 +41,7 @@ export function createWebFetchPlugin(
               type: "integer",
               minimum: 1000,
               maximum: 200000,
-              description: "正文最大字符数，默认 20000"
+              description: "正文最大字符数，默认 40000；整个工具结果最多约 60000 字符"
             }
           },
           required: ["url"]
@@ -49,7 +50,7 @@ export function createWebFetchPlugin(
           if (execution.signal.aborted) throw new Error("cancelled");
           const url = String(args.url ?? "").trim();
           if (!url) throw new Error("url is required");
-          const maxChars = boundedInteger(args.maxChars, 20_000, 1_000, 200_000);
+          const maxChars = boundedInteger(args.maxChars, 40_000, 1_000, 200_000);
           const startedAt = Date.now();
           onTrace?.("webfetch/start", { url, maxChars });
           onTrace?.("webfetch/provider", { provider: service.name });

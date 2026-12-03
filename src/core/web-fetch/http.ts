@@ -9,7 +9,7 @@ import type {
 
 function boundedMaxChars(value: number | undefined): number {
   const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return 20_000;
+  if (!Number.isFinite(parsed)) return 40_000;
   return Math.min(200_000, Math.max(1_000, Math.trunc(parsed)));
 }
 
@@ -49,8 +49,8 @@ export class HttpWebFetchProvider implements WebFetchProvider {
         language: page.language,
         content: content.slice(0, maxChars),
         headings: page.headings.slice(0, 50).map((heading) => heading.text),
-        links: page.links.slice(0, 100),
-        images: page.images.slice(0, 100),
+        links: page.links.slice(0, 50),
+        images: page.images.slice(0, 50),
         contentLength: content.length,
         truncated: content.length > maxChars,
         fetchedAt: page.fetchedAt

@@ -310,6 +310,106 @@ test("unknown tools are returned as error results instead of crashing", async ()
   assert.match(result.content, /Unknown tool/);
 });
 
+test("tool registry honors per-tool result limits", async () => {
+  const tools = new ToolRegistry()
+    .register({
+      name: "large",
+      description: "large result",
+      parameters: { type: "object", properties: {} },
+      maxResultChars: 20_000,
+      execute() {
+        return "x".repeat(15_000);
+      }
+    })
+    .register({
+      name: "default",
+      description: "default result",
+      parameters: { type: "object", properties: {} },
+      execute() {
+        return "x".repeat(15_000);
+      }
+    });
+
+  const context = { sessionId: "test", signal: new AbortController().signal };
+  const large = await tools.execute(
+    { id: "large-1", name: "large", arguments: {} },
+    context
+  );
+  const limited = await tools.execute(
+    { id: "default-1", name: "default", arguments: {} },
+    context
+  );
+
+  assert.equal(large.content.length, 15_000);
+  assert.equal(limited.content.endsWith("\n...[truncated]"), true);
+  assert.equal(limited.content.length, 12_000 + "\n...[truncated]".length);
+});
+
+test("agent loop executes independent tool calls in parallel", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-parallel-test-"));
+  let active = 0;
+  let maxActive = 0;
+  const tool = (name: string) => ({
+    name,
+    description: name,
+    parameters: { type: "object", properties: {} },
+    async execute() {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      active -= 1;
+      return { tool: name };
+    }
+  });
+  const tools = new ToolRegistry().register(tool("slow_a")).register(tool("slow_b"));
+  let calls = 0;
+  const provider: LlmProvider = {
+    name: "parallel",
+    async complete() {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            { id: "call-a", name: "slow_a", arguments: {} },
+            { id: "call-b", name: "slow_b", arguments: {} }
+          ]
+        };
+      }
+      return { content: "done", toolCalls: [] };
+    }
+  };
+
+  try {
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      sessionDirectory: directory,
+      maxSteps: 3
+    }).run("run both tools");
+
+    assert.equal(maxActive, 2);
+    assert.deepEqual(
+      result.messages.map((message) => message.role),
+      ["system", "user", "assistant", "tool", "tool", "assistant"]
+    );
+    assert.deepEqual(
+      result.messages
+        .filter((message) => message.role === "tool")
+        .map((message) => message.toolCallId),
+      ["call-a", "call-b"]
+    );
+    assert.deepEqual(
+      result.session.records
+        .filter((record) => record.type === "tool/call")
+        .map((record) => (record.type === "tool/call" ? record.call.id : "")),
+      ["call-a", "call-b"]
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("session persists core events", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-session-test-"));
   try {

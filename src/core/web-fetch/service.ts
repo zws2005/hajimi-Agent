@@ -53,7 +53,7 @@ export class WebFetchService {
     const url = normalizeCrawlUrl(rawUrl);
     const maxChars = Math.min(
       200_000,
-      Math.max(1_000, Math.trunc(options.maxChars ?? 20_000))
+      Math.max(1_000, Math.trunc(options.maxChars ?? 40_000))
     );
     return this.currentProvider().fetch(url, { ...options, maxChars });
   }

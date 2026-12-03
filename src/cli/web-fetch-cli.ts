@@ -19,7 +19,7 @@ const HELP = `哈吉米-Agent web-fetch
 
 选项:
   --url <网址>          要读取的网址
-  --max-chars <n>       正文字符上限，默认 20000
+  --max-chars <n>       正文字符上限，默认 40000
   --json                输出完整 JSON
   -h, --help            显示帮助
 `;
@@ -33,7 +33,7 @@ function parseOptions(args: string[]): WebFetchCliOptions {
     const argument = args[index];
     if (!argument) continue;
     if (argument === "--help" || argument === "-h") {
-      return { maxChars: 20_000, json: false, help: true };
+      return { maxChars: 40_000, json: false, help: true };
     }
     if (argument === "--json") {
       json = true;
@@ -63,11 +63,11 @@ function parseOptions(args: string[]): WebFetchCliOptions {
   if (positional.length > 1) {
     throw new Error(`只支持一次读取一个网址，收到 ${positional.length} 个参数`);
   }
-  const parsedMax = Number(values.get("max-chars") ?? 20_000);
+  const parsedMax = Number(values.get("max-chars") ?? 40_000);
   return {
     url: values.get("url") ?? positional[0],
     maxChars:
-      Number.isFinite(parsedMax) && parsedMax > 0 ? Math.trunc(parsedMax) : 20_000,
+      Number.isFinite(parsedMax) && parsedMax > 0 ? Math.trunc(parsedMax) : 40_000,
     json,
     help: false
   };

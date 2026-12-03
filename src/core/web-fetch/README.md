@@ -26,14 +26,15 @@ DEEPSEEK_FETCH_ENDPOINT=https://api.deepseek.com/v1/tools/fetch
 ```
 
 `http` 后端沿用项目的 `fetchPage`，支持 HTML、JSON 和纯文本，并返回页面
-`links` 与 `images`（最多各 100 条）。Tavily 和 DeepSeek 后端返回 Markdown；
+`links` 与 `images`（最多各 50 条）。Tavily 和 DeepSeek 后端返回 Markdown；
 Tavily 会请求并映射图片链接，DeepSeek 当前不返回图片。Agent 工具：
 
 ```json
-{ "url": "https://example.com/article", "maxChars": 20000 }
+{ "url": "https://example.com/article", "maxChars": 40000 }
 ```
 
-工具结果包含 `images` 数组：
+`web_fetch` 结果上限为 60,000 字符，避免长正文在工具层被过早截断；默认
+`maxChars` 为 40,000。工具结果包含 `images` 数组：
 
 ```json
 [{ "alt": "封面", "url": "https://example.com/cover.png" }]

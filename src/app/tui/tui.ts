@@ -1151,7 +1151,7 @@ export class Tui {
     if (command === "/web-fetch") {
       const url = extractUrl(argument);
       const maxCharsMatch = argument.match(/--max-chars(?:=|\s+)(\d+)/);
-      const maxChars = maxCharsMatch ? Number(maxCharsMatch[1]) : 20_000;
+      const maxChars = maxCharsMatch ? Number(maxCharsMatch[1]) : 40_000;
       if (!url) {
         this.print("用法: /web-fetch <网址> [--max-chars 8000]");
         this.prompt();

@@ -47,7 +47,7 @@ export class DeepSeekWebFetchProvider implements WebFetchProvider {
     if (!content) {
       throw new Error("DeepSeek fetch returned empty content");
     }
-    const maxChars = options.maxChars ?? 20_000;
+    const maxChars = options.maxChars ?? 40_000;
     return {
       provider: this.name,
       requestedUrl: url,

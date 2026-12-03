@@ -295,7 +295,7 @@ export class AppRuntime {
 
   async webFetch(
     url: string,
-    maxChars = 20_000,
+    maxChars = 40_000,
     onProgress?: (message: string) => void,
     signal?: AbortSignal
   ): Promise<WebFetchResult> {

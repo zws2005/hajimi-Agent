@@ -14,6 +14,7 @@ export interface ToolContext {
 }
 
 export interface ToolDefinition extends ToolSchema {
+  maxResultChars?: number;
   execute(
     args: Record<string, unknown>,
     context: ToolContext

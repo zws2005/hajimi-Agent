@@ -35,7 +35,8 @@ const DEFAULT_SYSTEM_PROMPT = `你是一个网页爬虫 Agent。
 2. 只读阅读网页时使用 web_fetch；需要保存结果时使用 crawl_url。
 3. 需要网页数据时先调用工具。
 4. 工具失败时说明失败原因，不要假装成功。
-5. 任务完成后用中文给出简洁总结。`;
+5. 同一 URL 不要重复抓取；信息足够时立即作答。
+6. 任务完成后用中文给出简洁总结。`;
 
 const DEFAULT_HISTORY_CHAR_BUDGET = 32_000;
 
@@ -177,7 +178,23 @@ export class AgentLoop {
         }
 
         for (const call of response.toolCalls) {
-          const result = await this.executeCall(call, session, messages, signal);
+          session.append({ type: "tool/call", call });
+        }
+        const results = await Promise.all(
+          response.toolCalls.map((call) =>
+            this.executeCall(call, session, signal)
+          )
+        );
+        for (let index = 0; index < response.toolCalls.length; index += 1) {
+          const call = response.toolCalls[index]!;
+          const result = results[index]!;
+          session.append({ type: "tool/result", result });
+          messages.push({
+            role: "tool",
+            content: result.content,
+            toolCallId: call.id,
+            name: call.name
+          });
           await plugins.emit("after-tool", { call, result, turnId, step });
         }
       }
@@ -222,18 +239,8 @@ export class AgentLoop {
   private async executeCall(
     call: ToolCall,
     session: SessionLog,
-    messages: ChatMessage[],
     signal: AbortSignal
   ): Promise<ToolExecutionResult> {
-    session.append({ type: "tool/call", call });
-    const result = await this.tools.execute(call, { sessionId: session.id, signal });
-    session.append({ type: "tool/result", result });
-    messages.push({
-      role: "tool",
-      content: result.content,
-      toolCallId: call.id,
-      name: call.name
-    });
-    return result;
+    return this.tools.execute(call, { sessionId: session.id, signal });
   }
 }
