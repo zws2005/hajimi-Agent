@@ -8,7 +8,7 @@ import {
   normalizeCrawlUrl,
   resolveCrawlSource
 } from "../src/sources";
-import { detectWebPageProfile, parseWebPage } from "../src/web-parser";
+import { detectWebPageProfile, parseWebPage } from "../src/crawler/web-parser";
 
 const ARTICLE_HTML = `<!doctype html>
 <html lang="zh-CN">

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sanitizeTerminalText } from "../src/normalize";
+import { sanitizeTerminalText } from "../src/utils/normalize";
 
 test("strips terminal escape sequences while keeping readable text", () => {
   const input =

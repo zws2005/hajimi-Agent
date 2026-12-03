@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commentsToCsv } from "../src/comment-csv";
+import { commentsToCsv } from "../src/comments/comment-csv";
 import {
   parseDouyinCommentPayload,
   parseJdCommentDom,

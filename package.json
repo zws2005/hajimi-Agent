@@ -7,14 +7,14 @@
     "build": "npm run clean && tsc -p tsconfig.json",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "test": "npm run build && node --test dist/tests/*.test.js",
-    "crawl": "npm run build && node dist/src/cli.js",
-    "web-fetch": "npm run build && node dist/src/web-fetch-cli.js",
-    "agent": "npm run build && node dist/src/agent-cli.js",
-    "agent:demo": "npm run build && node dist/src/agent-cli.js --demo",
+    "crawl": "npm run build && node dist/src/cli/cli.js",
+    "web-fetch": "npm run build && node dist/src/cli/web-fetch-cli.js",
+    "agent": "npm run build && node dist/src/cli/agent-cli.js",
+    "agent:demo": "npm run build && node dist/src/cli/agent-cli.js --demo",
     "tui": "npm run build && node dist/src/app/index.js",
     "start": "npm run tui",
-    "search": "npm run build && node dist/src/search-cli.js",
-    "trace": "npm run build && node dist/src/trace-cli.js"
+    "search": "npm run build && node dist/src/cli/search-cli.js",
+    "trace": "npm run build && node dist/src/cli/trace-cli.js"
   },
   "engines": {
     "node": ">=18.17"

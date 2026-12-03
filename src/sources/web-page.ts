@@ -1,5 +1,5 @@
-import { parseWebPage } from "../web-parser";
-import type { RawWebPageRecord } from "../web-page-types";
+import { parseWebPage } from "../crawler/web-parser";
+import type { RawWebPageRecord } from "../crawler/web-page-types";
 import type { CrawlSource } from "./types";
 
 export function createWebPageSource(

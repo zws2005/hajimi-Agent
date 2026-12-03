@@ -1,6 +1,6 @@
 import path from "node:path";
-import { crawlUrl } from "./crawler";
-import { sanitizeTerminalText } from "./normalize";
+import { crawlUrl } from "../crawler";
+import { sanitizeTerminalText } from "../utils/normalize";
 
 interface CliOptions {
   url?: string;
@@ -96,9 +96,9 @@ function parseCliOptions(args: string[]): CliOptions {
 
 async function launchInteractive(): Promise<void> {
   const [{ loadEnvFile }, { AppRuntime }, { Tui }] = await Promise.all([
-    import("./app/env.js"),
-    import("./app/runtime.js"),
-    import("./app/tui/index.js")
+    import("../app/env.js"),
+    import("../app/runtime.js"),
+    import("../app/tui/index.js")
   ]);
   loadEnvFile();
   const runtime = new AppRuntime();

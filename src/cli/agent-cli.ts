@@ -1,10 +1,10 @@
-import { AgentLoop } from "./core/agent-loop";
-import { createCrawlerTools } from "./core/agent-loop/crawler-tools";
-import { selectProvider } from "./core/llm";
-import { DEFAULT_AGENT_TASK } from "./app/prompt";
-import { loadEnvFile } from "./app/env";
-import { getAppPresetRegistry } from "./app/presets";
-import { sanitizeTerminalText } from "./normalize";
+import { AgentLoop } from "../core/agent-loop";
+import { createCrawlerTools } from "../core/agent-loop/crawler-tools";
+import { selectProvider } from "../core/llm";
+import { DEFAULT_AGENT_TASK } from "../app/prompt";
+import { loadEnvFile } from "../app/env";
+import { getAppPresetRegistry } from "../app/presets";
+import { sanitizeTerminalText } from "../utils/normalize";
 
 interface AgentCliOptions {
   task: string;

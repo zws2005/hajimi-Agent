@@ -1,5 +1,5 @@
-import type { CommentRecord } from "../comment-types";
-import type { RawWebPageRecord } from "../web-page-types";
+import type { CommentRecord } from "../comments/comment-types";
+import type { RawWebPageRecord } from "../crawler/web-page-types";
 import {
   createDouyinVideoCommentSource,
   extractDouyinVideoId

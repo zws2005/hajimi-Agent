@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import { normalizeText } from "../../normalize";
+import { normalizeText } from "../../utils/normalize";
 import type { SearchOptions, SearchProvider, SearchResponse, SearchResult } from "./types";
 
 const DEFAULT_ENDPOINT = "https://cn.bing.com/search";

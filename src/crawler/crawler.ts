@@ -7,8 +7,8 @@ import {
   type ResolvedCrawlSource,
   type CrawlSource,
   type CrawlSourceKind
-} from "./sources";
-import type { CommentRecord } from "./comment-types";
+} from "../sources";
+import type { CommentRecord } from "../comments/comment-types";
 import type { RawWebPageRecord } from "./web-page-types";
 
 export interface CrawlOptions {

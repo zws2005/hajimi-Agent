@@ -1,6 +1,6 @@
 import readline from "node:readline";
 import { PassThrough } from "node:stream";
-import { sanitizeTerminalText } from "../../normalize";
+import { sanitizeTerminalText } from "../../utils/normalize";
 import type { AppRuntime, SessionSummary } from "../runtime";
 import type { ChatMessage } from "../../core/llm";
 import { LOGO_ROWS, LOGO_WIDTH } from "./logo";

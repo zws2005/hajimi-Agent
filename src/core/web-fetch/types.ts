@@ -1,5 +1,5 @@
-import type { FetchPageOptions } from "../../fetch";
-import type { WebLink } from "../../web-page-types";
+import type { FetchPageOptions } from "../../crawler/fetch";
+import type { WebLink } from "../../crawler/web-page-types";
 
 export interface WebFetchOptions extends FetchPageOptions {
   maxChars?: number;

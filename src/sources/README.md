@@ -31,7 +31,7 @@ export interface CrawlSource<T> {
 
 - 页大小：1
 - 最大页数：1
-- 元数据和正文解析：`web-parser.ts`
+- 元数据和正文解析：`../crawler/web-parser.ts`
 - 输出：包含标题、正文、标题层级、链接和图片的 JSON
 - 自动配置：Wikipedia、GitHub、通用文章页面
 

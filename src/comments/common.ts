@@ -1,4 +1,4 @@
-import type { CommentRecord } from "../comment-types";
+import type { CommentRecord } from "./comment-types";
 
 export function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)

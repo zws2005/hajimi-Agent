@@ -307,7 +307,7 @@ graph TD
   AGENT_TOOLS["core/agent/tools.ts"]
   SESSION_TYPES["core/session/types.ts"]
   AGENT_LOOP["core/agent-loop/index.ts"]
-  AGENT_CLI["agent-cli.ts"]
+  AGENT_CLI["cli/agent-cli.ts"]
 
   LLM_INDEX --> LLM_TYPES
   LLM_INDEX --> DEEPSEEK

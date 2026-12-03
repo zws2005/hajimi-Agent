@@ -1,6 +1,6 @@
-import { loadEnvFile } from "./app/env";
-import { WebFetchService } from "./core/web-fetch";
-import { sanitizeTerminalText } from "./normalize";
+import { loadEnvFile } from "../app/env";
+import { WebFetchService } from "../core/web-fetch";
+import { sanitizeTerminalText } from "../utils/normalize";
 
 interface WebFetchCliOptions {
   url?: string;

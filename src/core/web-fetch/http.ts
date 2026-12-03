@@ -1,6 +1,6 @@
-import { fetchPage } from "../../fetch";
-import { normalizeText } from "../../normalize";
-import { parseWebPage } from "../../web-parser";
+import { fetchPage } from "../../crawler/fetch";
+import { normalizeText } from "../../utils/normalize";
+import { parseWebPage } from "../../crawler/web-parser";
 import type {
   WebFetchOptions,
   WebFetchProvider,

@@ -1,6 +1,6 @@
-import { loadEnvFile } from "./app/env";
-import { createSearchProvider } from "./core/websearch";
-import { sanitizeTerminalText } from "./normalize";
+import { loadEnvFile } from "../app/env";
+import { createSearchProvider } from "../core/websearch";
+import { sanitizeTerminalText } from "../utils/normalize";
 
 async function main(): Promise<void> {
   loadEnvFile();

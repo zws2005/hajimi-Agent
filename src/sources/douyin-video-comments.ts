@@ -1,6 +1,6 @@
 import * as cheerio from "cheerio";
-import { commentsToCsv } from "../comment-csv";
-import type { CommentRecord } from "../comment-types";
+import { commentsToCsv } from "../comments/comment-csv";
+import type { CommentRecord } from "../comments/comment-types";
 import { captureBrowserResponses } from "../comments/browser";
 import {
   asRecord,
