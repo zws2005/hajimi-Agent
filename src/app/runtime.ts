@@ -183,7 +183,7 @@ export class AppRuntime {
         tools,
         systemPrompt: preset.systemPrompt,
         plugins: preset.plugins,
-        maxSteps: 10,
+        maxSteps: 20,
         history,
         onEvent: (event: SessionRecord) => {
           if (event.type === "tool/call") {
