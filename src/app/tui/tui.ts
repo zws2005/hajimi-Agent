@@ -569,7 +569,7 @@ export class Tui {
       0,
       columns - displayWidth(prefix) - displayWidth(info) - displayWidth(suffix)
     );
-    return `${ANSI.dim}${prefix}${info}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
+    return `${ANSI.cyan}${prefix}${info}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
   }
 
   private inputLine(columns: number): {
