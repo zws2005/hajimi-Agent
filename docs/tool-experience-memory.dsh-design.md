@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 设计稿，尚未实现；2026-12-03 按现有代码校正前提与范围 |
+| 状态 | Phase 0/1 已实现（单文件插件）；Hint、before-tool、Router 未实现；2026-12-03 按现有代码校正前提与范围 |
 | 目标 | 为每个工具沉淀可检索、可解释、可迁移的经验，并影响后续工具调用 |
 | 实现形态 | Agent Plugin，不增加命令行工具 |
 | 存储形态 | 每个工具一个 `.dsh` 文件 |
@@ -71,6 +71,10 @@ src/core/plugins/tool-experience-memory/
 └── README.md
 ```
 
+实现状态：v1 使用单文件 `src/core/plugins/tool-experience-memory/index.ts`，
+上述多文件拆分是后续重构建议；当前不创建 `renderer.ts`、`policy.ts`、
+`redact.ts` 等独立文件。
+
 插件名称：
 
 ```text
@@ -112,7 +116,7 @@ WebSearchService / WebFetchService
 | `before-tool` | 未实现；现有 Hook 只有 `before-step`、`after-tool`、`after-turn` | 需要改 HookMap、PluginRegistry、AgentLoop 和测试，列为 Phase 4 前置 |
 | `ToolContext.memoryAdvice` | `ToolContext` 只有 `sessionId`、`signal` | 现有工具和 service 都不会读取建议，v1 不引入 |
 | Web Search Router | 不存在；`createSearchProvider()` 只按环境变量选择，`WebSearchService` 永久缓存首个 Provider | Memory 不能改变运行中的 Provider；Router 作为独立前置项目 |
-| `after-tool` 指标 | 只有 `call`、`result`，没有 turnId/step；`result.content` 已截断到 12,000 字符 | 指标必须来自每工具 extractor，不能依赖完整结果 |
+| `after-tool` 指标 | v1 已补充 `turnId`/`step`；`result.content` 仍会被截断到 12,000 字符 | 指标必须来自每工具 extractor，不能依赖完整结果 |
 | Hook 异常隔离 | `emit()` 直接 await，handler 抛错会使整轮 Agent 失败 | Memory 插件必须捕获自身全部异常，写失败不得影响工具结果 |
 | 插件生命周期 | `PluginRegistry` 每轮新建，preset 中的插件实例跨轮复用，`setup()` 每轮调用 | `setup()` 必须幂等，内存缓存可跨轮保留，`dispose()` 后再次 `setup()` 要能恢复 |
 
@@ -303,7 +307,7 @@ crawl_url.movie-review
 - 解析 `HAJIMI_AGENT_STATE_DIR`。
 - 创建 memory 目录。
 - 加载已有 `.dsh`。
-- 执行 schema migration。
+- 执行 schema migration；v1 只接受 `schemaVersion: 1`，遇到不支持版本按损坏文件处理，迁移在后续阶段实现。
 - 注册 Hook。
 - 初始化写队列。
 - `setup()` 每轮 Agent 运行都会调用，必须幂等；加载后的内存条目可跨轮复用，`dispose()` 后再次 `setup()` 要能恢复。
@@ -785,6 +789,11 @@ Memory 为 Router 提供先验分，Router 可以覆盖或降低该先验分。
 - 支持 `HAJIMI_AGENT_STATE_DIR`、schema migration 和只读经验包。
 - 不默认上传或共享用户经验。
 
+当前实现：Phase 0 的 `.gitignore`、`after-tool` 的 `turnId`/`step`、每工具
+extractor 和测试基线已完成；Phase 1 的 `.dsh` 写入已完成；Phase 2 的检索和
+`memory/retrieve` trace 已完成，但 TUI `/memory` 尚未实现。Hint、`before-tool`、
+Router、schema migration 和 `.dsh.bak` 备份仍未实现。
+
 ## 22. 验收标准
 
 ### 写入
@@ -832,6 +841,6 @@ Memory 为 Router 提供先验分，Router 可以覆盖或降低该先验分。
 4. 多进程：v1 假设单进程写入；多进程写入列入后续，用 lockfile 解决。
 5. Hint 默认：关闭，显式设置 `HAJIMI_AGENT_MEMORY_HINTS=1` 开启。
 6. 失败经验保留：默认 60 天，可由配置覆盖。
-7. `/memory` 入口：v1 提供只读 TUI 命令，不新增 CLI。
+7. `/memory` 入口：v1 暂未提供；后续由 TUI 或 Agent Plugin 内部只读查看，不新增独立 CLI。
 
 即使后续增加查询入口，也不应把它做成独立 CLI 工具；应由 TUI 或 Agent Plugin 内部读取。

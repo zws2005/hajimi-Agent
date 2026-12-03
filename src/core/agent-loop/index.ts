@@ -178,7 +178,7 @@ export class AgentLoop {
 
         for (const call of response.toolCalls) {
           const result = await this.executeCall(call, session, messages, signal);
-          await plugins.emit("after-tool", { call, result });
+          await plugins.emit("after-tool", { call, result, turnId, step });
         }
       }
 

@@ -10,6 +10,8 @@ export interface AgentHookMap {
   "after-tool": {
     call: ToolCall;
     result: ToolExecutionResult;
+    turnId?: string;
+    step?: number;
   };
   "after-turn": {
     output: string;

@@ -1,4 +1,5 @@
 import { PresetRegistry, type AgentPreset } from "../core/presets";
+import { createToolExperienceMemoryPlugin } from "../core/plugins/tool-experience-memory";
 import {
   createWebFetchPlugin,
   type WebFetchService
@@ -11,7 +12,7 @@ export const crawlerPreset: AgentPreset = {
   name: "爬虫任务",
   description: "抓取普通网页、商品评论、视频评论和电影评论",
   systemPrompt: CRAWLER_AGENT_SYSTEM_PROMPT,
-  plugins: [createWebFetchPlugin()]
+  plugins: [createToolExperienceMemoryPlugin(), createWebFetchPlugin()]
 };
 
 export const researchPreset: AgentPreset = {
@@ -19,7 +20,11 @@ export const researchPreset: AgentPreset = {
   name: "联网研究",
   description: "在爬虫工具之外增加互联网搜索",
   systemPrompt: RESEARCH_AGENT_SYSTEM_PROMPT,
-  plugins: [createWebSearchPlugin(), createWebFetchPlugin()]
+  plugins: [
+    createToolExperienceMemoryPlugin(),
+    createWebSearchPlugin(),
+    createWebFetchPlugin()
+  ]
 };
 
 export interface AppPresetOptions {
@@ -27,12 +32,18 @@ export interface AppPresetOptions {
   webFetchService?: WebFetchService;
   onWebSearchTrace?: (type: string, data?: Record<string, unknown>) => void;
   onWebFetchTrace?: (type: string, data?: Record<string, unknown>) => void;
+  onToolMemoryTrace?: (type: string, data?: Record<string, unknown>) => void;
+  memoryStateDirectory?: string;
 }
 
 export function createAppPresetRegistry(options: AppPresetOptions = {}): PresetRegistry {
   const crawler: AgentPreset = {
     ...crawlerPreset,
     plugins: [
+      createToolExperienceMemoryPlugin({
+        stateDirectory: options.memoryStateDirectory,
+        onTrace: options.onToolMemoryTrace
+      }),
       createWebFetchPlugin({
         service: options.webFetchService,
         onTrace: options.onWebFetchTrace
@@ -42,6 +53,10 @@ export function createAppPresetRegistry(options: AppPresetOptions = {}): PresetR
   const research: AgentPreset = {
     ...researchPreset,
     plugins: [
+      createToolExperienceMemoryPlugin({
+        stateDirectory: options.memoryStateDirectory,
+        onTrace: options.onToolMemoryTrace
+      }),
       createWebSearchPlugin({
         service: options.webSearchService,
         onTrace: options.onWebSearchTrace

@@ -153,10 +153,14 @@ export class AppRuntime {
     const preset = createAppPresetRegistry({
       webSearchService: this.webSearch,
       webFetchService: this.webFetchService,
+      memoryStateDirectory: this.config.dataDir,
       onWebSearchTrace: (type, data) => {
         void this.trace.record(type, data);
       },
       onWebFetchTrace: (type, data) => {
+        void this.trace.record(type, data);
+      },
+      onToolMemoryTrace: (type, data) => {
         void this.trace.record(type, data);
       }
     }).get("research");

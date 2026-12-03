@@ -81,7 +81,7 @@ const result = await loop.run("抓取第一页");
 | Hook | 参数 | 执行时机 |
 | --- | --- | --- |
 | `before-step` | `{ step, messages }` | 每次模型调用前 |
-| `after-tool` | `{ call, result }` | 每个工具执行完成后 |
+| `after-tool` | `{ call, result, turnId?, step? }` | 每个工具执行完成后 |
 | `after-turn` | `{ output, steps }` | turn 结束前 |
 
 Hook 可以异步执行；插件异常会终止当前 Agent 运行，并触发已安装插件的 `dispose()`。
