@@ -21,3 +21,8 @@ console.log(result.logPath);
 ```
 
 模型没有工具调用时循环结束；达到 `maxSteps` 仍未结束时抛出错误。
+
+传入 `history` 时，循环会在调用模型前按完整对话轮次从旧到新裁剪，默认预算约
+32,000 字符；最新一轮始终保留，assistant 的工具调用与其 tool 结果不会被拆开。
+可通过 `historyCharBudget` 调整或关闭（传入 `Infinity`）该预算。单个工具结果由
+`ToolRegistry` 限制在 12,000 字符以内。

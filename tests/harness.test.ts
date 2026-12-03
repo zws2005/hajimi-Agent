@@ -8,7 +8,7 @@ import { AgentLoop } from "../src/core/agent-loop";
 import { ToolRegistry } from "../src/core/agent";
 import { SessionLog } from "../src/core/session";
 import type { AgentPlugin } from "../src/core/plugins/providers/deepseek";
-import type { LlmProvider, LlmRequest, LlmResponse } from "../src/core/llm";
+import type { ChatMessage, LlmProvider, LlmRequest, LlmResponse } from "../src/core/llm";
 
 class MockProvider implements LlmProvider {
   readonly name = "mock";
@@ -101,6 +101,66 @@ test("agent loop carries prior conversation into follow-up runs", async () => {
     assert.deepEqual(
       requests[1]?.messages.slice(1).map((message) => message.content),
       ["first question", "answer 1", "second question"]
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("agent loop trims old history at turn boundaries to fit the context budget", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-budget-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    const provider: LlmProvider = {
+      name: "budget",
+      async complete(request) {
+        requests.push({ ...request, messages: [...request.messages] });
+        return { content: "budget answer", toolCalls: [] };
+      }
+    };
+    const oldText = "旧".repeat(120);
+    const history: ChatMessage[] = [
+      { role: "user", content: `旧问题 ${oldText}` },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "old-call", name: "echo", arguments: { text: oldText } }]
+      },
+      { role: "tool", content: "旧结果", toolCallId: "old-call", name: "echo" },
+      { role: "assistant", content: "旧回答" },
+      { role: "user", content: "最近的问题" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "recent-call", name: "echo", arguments: { text: "最近" } }]
+      },
+      { role: "tool", content: "最近的结果", toolCallId: "recent-call", name: "echo" },
+      { role: "assistant", content: "最近的回答" }
+    ];
+
+    const result = await new AgentLoop({
+      provider,
+      tools: new ToolRegistry(),
+      sessionDirectory: directory,
+      history,
+      historyCharBudget: 120
+    }).run("新的问题");
+
+    const sent = requests[0]!.messages;
+    assert.deepEqual(
+      sent.map((message) => message.role),
+      ["system", "user", "assistant", "tool", "assistant", "user"]
+    );
+    assert.equal(sent[1]?.content, "最近的问题");
+    assert.equal(sent[2]?.toolCalls?.[0]?.id, "recent-call");
+    assert.equal(sent[3]?.toolCallId, "recent-call");
+    assert.equal(sent[4]?.content, "最近的回答");
+    assert.equal(sent[5]?.content, "新的问题");
+    assert.match(sent[0]?.content ?? "", /已省略 4 条较早的对话消息/);
+    assert.deepEqual(
+      result.messages.map((message) => message.role),
+      ["system", "user", "assistant", "tool", "assistant", "user", "assistant"]
     );
   } finally {
     await rm(directory, { recursive: true, force: true });

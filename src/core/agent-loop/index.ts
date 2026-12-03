@@ -16,6 +16,8 @@ export interface AgentLoopOptions {
   onEvent?: (record: SessionRecord) => void;
   plugins?: readonly AgentPlugin[];
   history?: readonly ChatMessage[];
+  /** Approximate character budget for prior conversation sent to the model. */
+  historyCharBudget?: number;
 }
 
 export interface AgentRunResult {
@@ -35,6 +37,68 @@ const DEFAULT_SYSTEM_PROMPT = `你是一个网页爬虫 Agent。
 4. 工具失败时说明失败原因，不要假装成功。
 5. 任务完成后用中文给出简洁总结。`;
 
+const DEFAULT_HISTORY_CHAR_BUDGET = 32_000;
+
+function safeStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return String(value);
+  }
+}
+
+function messageCharCount(message: ChatMessage): number {
+  let total = message.content.length;
+  for (const call of message.toolCalls ?? []) {
+    total += call.name.length + safeStringify(call.arguments).length;
+  }
+  return total;
+}
+
+interface TrimmedHistory {
+  messages: ChatMessage[];
+  omitted: number;
+}
+
+/** Keeps the newest complete turns that fit the budget. */
+function trimHistory(
+  history: readonly ChatMessage[],
+  budget: number
+): TrimmedHistory {
+  const filtered = history.filter((message) => message.role !== "system");
+  if (filtered.length === 0) return { messages: [], omitted: 0 };
+
+  const turns: ChatMessage[][] = [];
+  for (const message of filtered) {
+    if (message.role === "user" || turns.length === 0) {
+      turns.push([message]);
+    } else {
+      turns[turns.length - 1]!.push(message);
+    }
+  }
+
+  let keptChars = 0;
+  let firstKeptTurn = turns.length;
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turnChars = turns[index]!.reduce(
+      (total, message) => total + messageCharCount(message),
+      0
+    );
+    const isNewestTurn = index === turns.length - 1;
+    if (!isNewestTurn && keptChars + turnChars > budget) break;
+    keptChars += turnChars;
+    firstKeptTurn = index;
+  }
+
+  const kept = turns.slice(firstKeptTurn).flat();
+  let firstMessage = 0;
+  while (firstMessage < kept.length && kept[firstMessage]!.role === "tool") {
+    firstMessage += 1;
+  }
+  const messages = kept.slice(firstMessage);
+  return { messages, omitted: filtered.length - messages.length };
+}
+
 export class AgentLoop {
   private readonly provider: LlmProvider;
   private readonly tools: ToolRegistry;
@@ -44,6 +108,7 @@ export class AgentLoop {
   private readonly onEvent?: (record: SessionRecord) => void;
   private readonly plugins: readonly AgentPlugin[];
   private readonly history: readonly ChatMessage[];
+  private readonly historyCharBudget: number;
 
   constructor(options: AgentLoopOptions) {
     this.provider = options.provider;
@@ -54,6 +119,10 @@ export class AgentLoop {
     this.onEvent = options.onEvent;
     this.plugins = options.plugins ?? [];
     this.history = options.history ?? [];
+    this.historyCharBudget = Math.max(
+      0,
+      Math.round(options.historyCharBudget ?? DEFAULT_HISTORY_CHAR_BUDGET)
+    );
   }
 
   async run(
@@ -64,9 +133,14 @@ export class AgentLoop {
     const session = new SessionLog({ cwd: process.cwd(), onEvent: this.onEvent });
     const plugins = new PluginRegistry(session, this.tools);
     const userMessage: ChatMessage = { role: "user", content: input };
+    const history = trimHistory(this.history, this.historyCharBudget);
+    const systemPrompt =
+      history.omitted > 0
+        ? `${this.systemPrompt}\n\n上下文提示：为控制上下文长度，已省略 ${history.omitted} 条较早的对话消息。`
+        : this.systemPrompt;
     const messages: ChatMessage[] = [
-      { role: "system", content: this.systemPrompt },
-      ...this.history.filter((message) => message.role !== "system"),
+      { role: "system", content: systemPrompt },
+      ...history.messages,
       userMessage
     ];
 
