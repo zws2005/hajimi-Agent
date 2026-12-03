@@ -50,6 +50,7 @@ export class HttpWebFetchProvider implements WebFetchProvider {
         content: content.slice(0, maxChars),
         headings: page.headings.slice(0, 50).map((heading) => heading.text),
         links: page.links.slice(0, 100),
+        images: page.images.slice(0, 100),
         contentLength: content.length,
         truncated: content.length > maxChars,
         fetchedAt: page.fetchedAt
@@ -71,6 +72,7 @@ export class HttpWebFetchProvider implements WebFetchProvider {
       content: content.slice(0, maxChars),
       headings: [],
       links: [],
+      images: [],
       contentLength: content.length,
       truncated: content.length > maxChars,
       fetchedAt: new Date().toISOString()

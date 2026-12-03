@@ -23,6 +23,8 @@ test("web-fetch reads HTML without writing crawl output", async () => {
          <meta name="description" content="页面摘要">
        </head><body>
          <article><h1>测试页面</h1><p>第一段正文。</p><p>第二段正文。</p></article>
+         <img src="/cover.png" alt="封面">
+         <img src="https://cdn.example.com/photo.jpg" alt="照片">
        </body></html>`,
       {
         status: 200,
@@ -41,6 +43,10 @@ test("web-fetch reads HTML without writing crawl output", async () => {
     assert.equal(result.language, "zh-CN");
     assert.match(result.content, /第一段正文/);
     assert.match(result.content, /第二段正文/);
+    assert.deepEqual(result.images, [
+      { alt: "封面", url: "https://example.com/cover.png" },
+      { alt: "照片", url: "https://cdn.example.com/photo.jpg" }
+    ]);
     assert.equal(result.truncated, false);
   } finally {
     globalThis.fetch = originalFetch;
@@ -63,6 +69,7 @@ test("web-fetch returns JSON and plain content as text", async () => {
     assert.equal(result.content, '{"ok":true,"message":"hello"}');
     assert.equal(result.title, "");
     assert.equal(result.links.length, 0);
+    assert.equal(result.images.length, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -120,6 +127,7 @@ test("web-fetch supports provider selection and custom providers", async () => {
         content: "ok",
         headings: [],
         links: [],
+        images: [],
         contentLength: 2,
         truncated: false,
         fetchedAt: "2026-11-30T00:00:00.000Z"
@@ -146,7 +154,12 @@ test("Tavily web-fetch provider maps Extract API content", async () => {
           {
             url: "https://example.com/article",
             raw_content: "# Example article\n\nArticle content.",
-            published_date: "2026-11-25T00:00:00Z"
+            published_date: "2026-11-25T00:00:00Z",
+            images: [
+              "https://cdn.example.com/one.jpg",
+              "",
+              "https://cdn.example.com/two.jpg"
+            ]
           }
         ],
         failed_results: []
@@ -161,10 +174,15 @@ test("Tavily web-fetch provider maps Extract API content", async () => {
     fakeFetch
   ).fetch("https://example.com/article", { maxChars: 20_000 });
   assert.deepEqual(requestBody.urls, ["https://example.com/article"]);
+  assert.equal(requestBody.include_images, true);
   assert.equal(result.provider, "tavily");
   assert.equal(result.title, "Example article");
   assert.match(result.content, /Article content/);
   assert.equal(result.publishedAt, "2026-11-25T00:00:00Z");
+  assert.deepEqual(result.images, [
+    { alt: "", url: "https://cdn.example.com/one.jpg" },
+    { alt: "", url: "https://cdn.example.com/two.jpg" }
+  ]);
 });
 
 test("DeepSeek web-fetch provider maps tools/fetch content", async () => {
@@ -212,6 +230,9 @@ test("web-fetch plugin registers the web_fetch agent tool", async () => {
         content: "mock content",
         headings: [],
         links: [],
+        images: [
+          { alt: "封面", url: "https://example.com/cover.png" }
+        ],
         contentLength: 12,
         truncated: false,
         fetchedAt: "2026-11-30T00:00:00.000Z"
@@ -237,6 +258,7 @@ test("web-fetch plugin registers the web_fetch agent tool", async () => {
     );
     assert.equal(result.isError, false);
     assert.match(result.content, /mock content/);
+    assert.match(result.content, /https:\/\/example\.com\/cover\.png/);
   } finally {
     await plugins.dispose();
   }

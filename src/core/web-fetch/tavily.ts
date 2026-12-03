@@ -8,6 +8,7 @@ interface TavilyExtractResult {
   url?: string;
   raw_content?: string;
   published_date?: string | null;
+  images?: string[];
 }
 
 interface TavilyExtractResponse {
@@ -50,7 +51,7 @@ export class TavilyWebFetchProvider implements WebFetchProvider {
       body: JSON.stringify({
         urls: [url],
         extract_depth: "basic",
-        include_images: false,
+        include_images: true,
         include_favicon: false,
         include_published_date: true,
         format: "markdown",
@@ -90,6 +91,11 @@ export class TavilyWebFetchProvider implements WebFetchProvider {
       content: content.slice(0, maxChars),
       headings: [],
       links: [],
+      images: (result?.images ?? [])
+        .filter((image): image is string => typeof image === "string")
+        .filter(Boolean)
+        .slice(0, 100)
+        .map((imageUrl) => ({ alt: "", url: imageUrl })),
       contentLength: content.length,
       truncated: content.length > maxChars,
       fetchedAt: new Date().toISOString()

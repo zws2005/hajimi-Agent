@@ -62,6 +62,7 @@ export class DeepSeekWebFetchProvider implements WebFetchProvider {
       content: content.slice(0, maxChars),
       headings: [],
       links: [],
+      images: [],
       contentLength: content.length,
       truncated: content.length > maxChars,
       fetchedAt: new Date().toISOString()

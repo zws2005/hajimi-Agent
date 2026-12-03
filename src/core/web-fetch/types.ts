@@ -1,5 +1,5 @@
 import type { FetchPageOptions } from "../../crawler/fetch";
-import type { WebLink } from "../../crawler/web-page-types";
+import type { WebImage, WebLink } from "../../crawler/web-page-types";
 
 export interface WebFetchOptions extends FetchPageOptions {
   maxChars?: number;
@@ -19,6 +19,7 @@ export interface WebFetchResult {
   content: string;
   headings: string[];
   links: WebLink[];
+  images: WebImage[];
   contentLength: number;
   truncated: boolean;
   fetchedAt: string;

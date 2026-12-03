@@ -28,7 +28,7 @@ export function createWebFetchPlugin(
       context.tools.register({
         name: "web_fetch",
         description:
-          "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要和正文，不生成采集输出。",
+          "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。",
         parameters: {
           type: "object",
           properties: {
@@ -64,6 +64,7 @@ export function createWebFetchPlugin(
               status: result.status,
               contentType: result.contentType,
               contentLength: result.contentLength,
+              imageCount: result.images.length,
               durationMs: Date.now() - startedAt
             });
             return result;

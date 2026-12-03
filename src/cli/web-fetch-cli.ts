@@ -100,6 +100,14 @@ async function main(): Promise<void> {
   if (result.description) console.log(`摘要: ${sanitizeTerminalText(result.description)}`);
   if (result.language) console.log(`语言: ${sanitizeTerminalText(result.language)}`);
   console.log(`长度: ${result.contentLength}${result.truncated ? "（已截断）" : ""}`);
+  console.log(`图片: ${result.images.length}`);
+  for (const image of result.images.slice(0, 20)) {
+    const alt = image.alt ? ` (${sanitizeTerminalText(image.alt)})` : "";
+    console.log(`- ${sanitizeTerminalText(image.url)}${alt}`);
+  }
+  if (result.images.length > 20) {
+    console.log(`... 还有 ${result.images.length - 20} 张`);
+  }
   console.log("\n正文:");
   console.log(sanitizeTerminalText(result.content));
 }

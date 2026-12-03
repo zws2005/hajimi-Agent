@@ -1436,6 +1436,13 @@ export class Tui {
       body.push(
         `长度: ${result.contentLength}${result.truncated ? "（已截断）" : ""}`
       );
+      body.push(`图片: ${result.images.length}`);
+      for (const image of result.images.slice(0, 20)) {
+        body.push(`- ${image.url}${image.alt ? ` (${image.alt})` : ""}`);
+      }
+      if (result.images.length > 20) {
+        body.push(`... 还有 ${result.images.length - 20} 张`);
+      }
       body.push("");
       body.push(styled("正文:", STYLE.accent));
       body.push(result.content || "(无正文)");

@@ -316,6 +316,7 @@ export class AppRuntime {
         status: result.status,
         contentType: result.contentType,
         contentLength: result.contentLength,
+        imageCount: result.images.length,
         truncated: result.truncated,
         durationMs: Date.now() - startedAt
       });
