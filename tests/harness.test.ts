@@ -6,9 +6,10 @@ import path from "node:path";
 import test from "node:test";
 import { AgentLoop } from "../src/core/agent-loop";
 import { ToolRegistry } from "../src/core/agent";
+import type { ToolMemoryAdvice } from "../src/core/agent/types";
 import { SessionLog } from "../src/core/session";
 import type { AgentPlugin } from "../src/core/plugins/providers/deepseek";
-import type { ChatMessage, LlmProvider, LlmRequest, LlmResponse } from "../src/core/llm";
+import type { ChatMessage, LlmProvider, LlmRequest, LlmResponse, ToolCall } from "../src/core/llm";
 
 class MockProvider implements LlmProvider {
   readonly name = "mock";
@@ -357,6 +358,69 @@ test("before-step guidance is appended to the system prompt once per turn", asyn
         1
       );
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("before-tool advice reaches the tool context without changing arguments", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-advice-test-"));
+  const calls: ToolCall[] = [];
+  const observedMessages: ChatMessage[][] = [];
+  let observedArgs: Record<string, unknown> | undefined;
+  let observedAdvice: ToolMemoryAdvice | undefined;
+  const plugin: AgentPlugin = {
+    name: "advice-plugin",
+    setup(context) {
+      context.on("before-tool", ({ call, step, messages }) => {
+        calls.push(call);
+        observedMessages.push([...messages]);
+        return {
+          memoryAdvice: {
+            tool: call.name,
+            scope: "echo.test",
+            confidence: 0.8,
+            reason: `step ${step}`
+          }
+        };
+      });
+    }
+  };
+  const tools = new ToolRegistry().register({
+    name: "echo",
+    description: "echo input",
+    parameters: { type: "object", properties: { text: { type: "string" } } },
+    execute(args, context) {
+      observedArgs = args;
+      observedAdvice = context.memoryAdvice;
+      return { echoed: args.text };
+    }
+  });
+
+  try {
+    const result = await new AgentLoop({
+      provider: new MockProvider(),
+      tools,
+      plugins: [plugin],
+      maxSteps: 3,
+      sessionDirectory: directory
+    }).run("run echo");
+
+    assert.equal(result.output, "finished");
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.arguments, { text: "hello" });
+    assert.deepEqual(observedArgs, { text: "hello" });
+    assert.deepEqual(observedAdvice, {
+      tool: "echo",
+      scope: "echo.test",
+      confidence: 0.8,
+      reason: "step 1"
+    });
+    assert.ok(
+      observedMessages[0]?.some(
+        (message) => message.role === "user" && message.content === "run echo"
+      )
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

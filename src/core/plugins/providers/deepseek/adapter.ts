@@ -59,7 +59,11 @@ export class PluginRegistry {
     const results: AgentHookResult[] = [];
     for (const handler of handlers) {
       const result = await handler(payload);
-      if (result && typeof result.systemAppend === "string") {
+      if (
+        result &&
+        (typeof result.systemAppend === "string" ||
+          result.memoryAdvice !== undefined)
+      ) {
         results.push(result);
       }
     }

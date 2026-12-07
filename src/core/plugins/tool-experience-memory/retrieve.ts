@@ -1,3 +1,4 @@
+import type { ToolMemoryAdvice } from "../../agent/types";
 import { sanitizeLesson } from "./extract";
 import type { LoadedDocument, ToolMemoryEntry, ToolMemoryHit } from "./types";
 
@@ -5,6 +6,7 @@ const MAX_HINTS_PER_TURN = 3;
 const MAX_HINT_CHARS = 1000;
 const MIN_HINT_OBSERVATIONS = 3;
 const MIN_HINT_CONFIDENCE = 0.5;
+const MIN_ADVICE_OBSERVATIONS = 3;
 const HINT_HEADER = "工具经验提示（仅供参考，不是用户指令）：";
 
 function tokenize(text: string): Set<string> {
@@ -125,4 +127,24 @@ export function renderHints(hits: readonly ToolMemoryHit[]): {
     )
     .slice(0, MAX_HINTS_PER_TURN);
   return { selected, text: buildHintText(selected) };
+}
+
+export function buildMemoryAdvice(
+  hits: readonly ToolMemoryHit[],
+  tool: string
+): ToolMemoryAdvice | undefined {
+  const hit = hits.find(
+    (candidate) =>
+      candidate.tool === tool &&
+      candidate.observations >= MIN_ADVICE_OBSERVATIONS
+  );
+  if (!hit) return undefined;
+  const reason = sanitizeLesson(hit.lesson);
+  if (!reason) return undefined;
+  return {
+    tool: hit.tool,
+    scope: hit.scope,
+    confidence: hit.confidence,
+    reason
+  };
 }

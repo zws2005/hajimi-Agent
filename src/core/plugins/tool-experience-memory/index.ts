@@ -2,7 +2,7 @@ import path from "node:path";
 import type { ChatMessage } from "../../llm/types";
 import type { AgentPlugin } from "../providers/deepseek";
 import { extractObservation } from "./extract";
-import { renderHints } from "./retrieve";
+import { renderHints, buildMemoryAdvice } from "./retrieve";
 import { ToolMemoryStore } from "./store";
 import {
   TOOL_NAME_PATTERN,
@@ -46,6 +46,15 @@ function envEnabled(value: string | undefined, fallback: boolean): boolean {
 function defaultStateDirectory(): string {
   const configured = process.env.HAJIMI_AGENT_STATE_DIR?.trim();
   return configured ? path.resolve(configured) : DEFAULT_STATE_DIRECTORY;
+}
+
+function latestUserText(messages: readonly ChatMessage[]): string {
+  return (
+    [...messages]
+      .reverse()
+      .find((message) => message.role === "user")
+      ?.content.trim() ?? ""
+  );
 }
 
 export function createToolExperienceMemoryPlugin(
@@ -111,11 +120,7 @@ export function createToolExperienceMemoryPlugin(
           const turnKey = payload.turnId || "unknown-turn";
           if (lastHintedTurnId === turnKey) return undefined;
           lastHintedTurnId = turnKey;
-          const text =
-            [...payload.messages]
-              .reverse()
-              .find((message: ChatMessage) => message.role === "user")
-              ?.content.trim() ?? "";
+          const text = latestUserText(payload.messages);
           if (!text) return undefined;
           const hits = current.retrieve(text, MAX_HINTS_PER_TURN);
           trace("memory/retrieve", {
@@ -132,6 +137,25 @@ export function createToolExperienceMemoryPlugin(
             chars: systemAppend.length
           });
           return { systemAppend };
+        })
+      );
+
+      context.on("before-tool", (payload) =>
+        safely("before-tool", () => {
+          const current = store;
+          if (!current) return undefined;
+          if (!TOOL_NAME_PATTERN.test(payload.call.name)) return undefined;
+          const text = latestUserText(payload.messages);
+          if (!text) return undefined;
+          const hits = current.retrieve(text, MAX_HINTS_PER_TURN);
+          const memoryAdvice = buildMemoryAdvice(hits, payload.call.name);
+          if (!memoryAdvice) return undefined;
+          trace("memory/advice", {
+            tool: memoryAdvice.tool,
+            scope: memoryAdvice.scope,
+            confidence: memoryAdvice.confidence
+          });
+          return { memoryAdvice };
         })
       );
 

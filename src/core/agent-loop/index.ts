@@ -215,7 +215,15 @@ export class AgentLoop {
         }
         const results = await Promise.all(
           response.toolCalls.map((call) =>
-            this.executeCall(call, session, signal)
+            this.executeCall(
+              call,
+              session,
+              signal,
+              plugins,
+              turnId,
+              step,
+              messages
+            )
           )
         );
         for (let index = 0; index < response.toolCalls.length; index += 1) {
@@ -302,8 +310,25 @@ export class AgentLoop {
   private async executeCall(
     call: ToolCall,
     session: SessionLog,
-    signal: AbortSignal
+    signal: AbortSignal,
+    plugins: PluginRegistry,
+    turnId: string,
+    step: number,
+    messages: readonly ChatMessage[]
   ): Promise<ToolExecutionResult> {
-    return this.tools.execute(call, { sessionId: session.id, signal });
+    const hookResults = await plugins.emit("before-tool", {
+      call,
+      turnId,
+      step,
+      messages
+    });
+    const memoryAdvice = hookResults.find(
+      (result) => result.memoryAdvice !== undefined
+    )?.memoryAdvice;
+    return this.tools.execute(call, {
+      sessionId: session.id,
+      signal,
+      ...(memoryAdvice ? { memoryAdvice } : {})
+    });
   }
 }

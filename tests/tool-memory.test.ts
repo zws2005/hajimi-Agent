@@ -667,6 +667,125 @@ test("editable lesson text is flattened into one hint line", async () => {
   }
 });
 
+test("before-tool creates read-only advice from matching tool memory", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  const traces: Array<{ type: string; data?: Record<string, unknown> }> = [];
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+  const call = toolCall("call-advice", "web_search", {
+    query: "NASA 新闻",
+    topic: "news"
+  });
+  const messages = [
+    { role: "user" as const, content: "请用 web_search 查询 NASA 新闻" }
+  ];
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({
+        stateDirectory: root,
+        now: fixedNow,
+        onTrace: (type, data) => traces.push({ type, data })
+      })
+    ]);
+    await seedSearchObservations(registry, "seed-advice", 3, {
+      query: "NASA 中文新闻",
+      topic: "news",
+      maxResults: 5
+    });
+
+    const before = JSON.stringify(call);
+    const results = await registry.emit("before-tool", {
+      call,
+      turnId: "turn-advice",
+      step: 1,
+      messages
+    });
+
+    assert.equal(JSON.stringify(call), before);
+    assert.equal(results.length, 1);
+    const advice = results[0]?.memoryAdvice;
+    assert.ok(advice);
+    assert.equal(advice.tool, "web_search");
+    assert.match(advice.scope, /^web_search\.news\./);
+    assert.ok(advice.confidence >= 0.5);
+    assert.match(advice.reason, /^web_search web_search\.news\./);
+    assert.equal(advice.preferredBackend, undefined);
+    assert.equal(advice.avoidBackend, undefined);
+    assert.equal(advice.adjustedOptions, undefined);
+    assert.equal(JSON.stringify(advice).includes("NASA"), false);
+
+    const adviceTrace = traces.find((trace) => trace.type === "memory/advice");
+    assert.ok(adviceTrace);
+    assert.equal(adviceTrace.data?.tool, "web_search");
+    assert.equal(adviceTrace.data?.scope, advice.scope);
+    assert.equal(JSON.stringify(adviceTrace.data).includes("NASA"), false);
+  } finally {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("before-tool advice requires a matching tool and enough observations", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  await writeMemoryDocument(root, "web_search", [
+    seededEntry({
+      id: "exp_under_observed_advice",
+      scope: "web_search.news.zh",
+      lesson: "web_search web_search.news.zh：2 次调用，成功率 100%",
+      observations: 2
+    })
+  ]);
+  await writeMemoryDocument(root, "web_fetch", [
+    seededEntry({
+      id: "exp_fetch_advice",
+      scope: "web_fetch.http.example.com",
+      lesson: "web_fetch web_fetch.http.example.com：5 次调用，成功率 100%",
+      observations: 5
+    })
+  ]);
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({
+        stateDirectory: root,
+        now: fixedNow
+      })
+    ]);
+
+    const search = await registry.emit("before-tool", {
+      call: toolCall("call-advice-search", "web_search", {
+        query: "NASA 新闻",
+        topic: "news"
+      }),
+      turnId: "turn-advice-gated",
+      step: 1,
+      messages: [{ role: "user", content: "请用 web_search 查询新闻" }]
+    });
+    assert.equal(search.length, 0);
+
+    const fetch = await registry.emit("before-tool", {
+      call: toolCall("call-advice-fetch", "web_fetch", {
+        url: "https://example.com/article"
+      }),
+      turnId: "turn-advice-gated",
+      step: 1,
+      messages: [{ role: "user", content: "打开 example.com 的页面" }]
+    });
+    assert.equal(fetch.length, 1);
+    assert.equal(fetch[0]?.memoryAdvice?.tool, "web_fetch");
+    assert.equal(
+      fetch[0]?.memoryAdvice?.scope,
+      "web_fetch.http.example.com"
+    );
+  } finally {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("expired memory entries are not injected as hints", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
   await writeMemoryDocument(root, "web_search", [

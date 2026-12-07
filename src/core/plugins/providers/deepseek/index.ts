@@ -1,4 +1,8 @@
-import type { ToolRegistry, ToolExecutionResult } from "../../../agent";
+import type {
+  ToolMemoryAdvice,
+  ToolRegistry,
+  ToolExecutionResult
+} from "../../../agent";
 import type { ChatMessage, ToolCall } from "../../../llm";
 import type { SessionLog } from "../../../session";
 
@@ -6,6 +10,12 @@ export interface AgentHookMap {
   "before-step": {
     step: number;
     turnId: string;
+    messages: readonly ChatMessage[];
+  };
+  "before-tool": {
+    call: ToolCall;
+    turnId: string;
+    step: number;
     messages: readonly ChatMessage[];
   };
   "after-tool": {
@@ -26,6 +36,8 @@ export type AgentHookName = keyof AgentHookMap;
 export interface AgentHookResult {
   /** Text appended to the system prompt before the next model call. */
   systemAppend?: string;
+  /** Read-only advice attached to `ToolContext` for the upcoming tool call. */
+  memoryAdvice?: ToolMemoryAdvice;
 }
 
 export type AgentHook<K extends AgentHookName> = (

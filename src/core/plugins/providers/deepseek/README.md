@@ -18,7 +18,7 @@ PluginRegistry.setup(plugins)
   → 注册工具
   → 订阅 Hook
   → AgentLoop 运行
-  → emit before-step / after-tool / after-turn
+  → emit before-step / before-tool / after-tool / after-turn
   → PluginRegistry.dispose()
   → plugin.dispose()
 ```
@@ -81,11 +81,15 @@ const result = await loop.run("抓取第一页");
 | Hook | 参数 | 执行时机 |
 | --- | --- | --- |
 | `before-step` | `{ step, turnId, messages }` | 每次模型调用前 |
+| `before-tool` | `{ call, turnId, step, messages }` | 每个工具执行前，按工具调用并行触发 |
 | `after-tool` | `{ call, result, turnId?, step? }` | 每个工具执行完成后 |
 | `after-turn` | `{ output, steps }` | turn 结束前 |
 
-Hook 可以返回 `{ systemAppend?: string }`。`before-step` 返回的文本会被
-AgentLoop 追加到系统提示，同一段文本在一轮内只追加一次；其他 Hook 的返回值会被忽略。
+Hook 可以返回 `AgentHookResult`：
+
+- `before-step` 返回的 `{ systemAppend }` 会被 AgentLoop 追加到系统提示，同一段文本在一轮内只追加一次。
+- `before-tool` 返回的 `{ memoryAdvice }` 会被附加到本次工具调用的 `ToolContext.memoryAdvice`，AgentLoop 不会修改工具参数。
+- 多个插件同时返回建议时，按注册顺序取第一个 `memoryAdvice`；其他 Hook 的返回值会被忽略。
 
 ```ts
 context.on("before-step", ({ step }) =>
@@ -93,6 +97,15 @@ context.on("before-step", ({ step }) =>
     ? { systemAppend: "工具经验提示（仅供参考）：中文新闻优先使用已配置的搜索后端。" }
     : undefined
 );
+
+context.on("before-tool", ({ call }) => ({
+  memoryAdvice: {
+    tool: call.name,
+    scope: "news.cn",
+    confidence: 0.72,
+    reason: "该域名历史抓取成功率较高。"
+  }
+}));
 ```
 
 Hook 可以异步执行；插件异常会终止当前 Agent 运行，并触发已安装插件的 `dispose()`。

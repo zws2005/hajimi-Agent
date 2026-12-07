@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | Phase 0/1/2/3 已实现（模块化插件）；TUI `/memory`、`before-tool`、Router 未实现；2026-12-07 完成 Hint 注入与模块拆分 |
+| 状态 | Phase 0/1/2/3/4 已实现（模块化插件）；TUI `/memory`、Router 未实现；2026-12-07 完成 Hint 注入、模块拆分与只读 `before-tool` 建议 |
 | 目标 | 为每个工具沉淀可检索、可解释、可迁移的经验，并影响后续工具调用 |
 | 实现形态 | Agent Plugin，不增加命令行工具 |
 | 存储形态 | 每个工具一个 `.dsh` 文件 |
@@ -33,7 +33,7 @@
 - 不让插件静默重写工具参数。
 - 不在第一版引入向量数据库或外部模型依赖。
 - 不实现独立 CLI 管理工具。
-- `before-tool` 和 Web Search Router 仍不在当前范围；Hint 注入已在 Phase 3 实现。
+- Web Search Router 和 Provider 建议仍不在当前范围；Hint 注入和只读 `before-tool` 建议已实现。
 
 ## 4. 核心理念
 
@@ -114,14 +114,14 @@ WebSearchService / WebFetchService
 | 设想能力 | 现状 | 对设计的影响 |
 | --- | --- | --- |
 | `before-step` 注入 Hint | 已扩展：Hook 可返回 `{ systemAppend }`，AgentLoop 追加到系统提示 | Phase 3 已实现，同一段提示在一轮内只追加一次 |
-| `before-tool` | 未实现；现有 Hook 只有 `before-step`、`after-tool`、`after-turn` | 需要改 HookMap、PluginRegistry、AgentLoop 和测试，列为 Phase 4 前置 |
-| `ToolContext.memoryAdvice` | `ToolContext` 只有 `sessionId`、`signal` | 现有工具和 service 都不会读取建议，v1 不引入 |
+| `before-tool` | Phase 4 已实现：每个工具调用前触发，payload 含 `call`、`turnId`、`step`、`messages` | 返回的 `memoryAdvice` 只会附加到本次调用的 `ToolContext` |
+| `ToolContext.memoryAdvice` | Phase 4 已扩展为可选字段，由 AgentLoop 从 `before-tool` 结果注入 | 现有工具和 service 尚未读取建议；AgentLoop 不会修改 Call Arguments |
 | Web Search Router | 不存在；`createSearchProvider()` 只按环境变量选择，`WebSearchService` 永久缓存首个 Provider | Memory 不能改变运行中的 Provider；Router 作为独立前置项目 |
 | `after-tool` 指标 | v1 已补充 `turnId`/`step`；`result.content` 仍会被截断到 12,000 字符 | 指标必须来自每工具 extractor，不能依赖完整结果 |
 | Hook 异常隔离 | `emit()` 直接 await，handler 抛错会使整轮 Agent 失败 | Memory 插件必须捕获自身全部异常，写失败不得影响工具结果 |
 | 插件生命周期 | `PluginRegistry` 每轮新建，preset 中的插件实例跨轮复用，`setup()` 每轮调用 | `setup()` 必须幂等，内存缓存可跨轮保留，`dispose()` 后再次 `setup()` 要能恢复 |
 
-Hint 已在 Phase 3 实现；`before-tool`、Advice 和 Router 相关能力仍拆成依赖前置的后续阶段。
+Hint 已在 Phase 3 实现，只读 Advice 已在 Phase 4 实现；Router 和 Provider 选择仍依赖独立的前置项目。
 
 ## 7. `.dsh` 目录与命名
 
@@ -337,7 +337,7 @@ crawl_url.movie-review
 
 ### 10.3 before-tool
 
-Phase 4 才考虑，v1 不实现。启用前需要先增加 `before-tool` Hook，并扩展当前只有 `sessionId`、`signal` 的 `ToolContext`。
+Phase 4 已实现只读版本。`before-tool` 在每个工具调用前触发，Memory 插件按当前用户消息检索经验，只挑选与本次 `call.name` 相同、`observations >= 3` 且 lesson 非空的条目，生成以下建议并附加到 `ToolContext.memoryAdvice`。
 
 ```ts
 interface ToolMemoryAdvice {
@@ -357,10 +357,13 @@ interface ToolMemoryAdvice {
 
 约束：
 
-- 只生成建议，不自动修改 Call Arguments。
+- 只生成建议，不自动修改 Call Arguments；AgentLoop 原样执行模型给出的参数。
 - 不改变安全策略。
 - 不绕过 Provider 健康状态和显式配置。
-- 建议必须带 confidence 和 reason。
+- 建议必须带 confidence 和 reason；`reason` 使用经过清洗的确定性 lesson，不记录原始 query。
+- 多个插件返回建议时，按注册顺序取第一个非空 `memoryAdvice`。
+- `preferredBackend`、`avoidBackend`、`adjustedOptions` 暂不生成：Web Search Router 不存在，Memory 不能影响 Provider 选择。
+- Advice 与 `HAJIMI_AGENT_MEMORY_HINTS` 相互独立，Hint 关闭时仍可生成。
 
 ### 10.4 after-tool
 
@@ -690,6 +693,7 @@ projectKey = hash(git remote + project name)
 memory/load
 memory/retrieve
 memory/hint
+memory/advice
 memory/write
 memory/update
 memory/compact
@@ -706,6 +710,19 @@ memory/error
     "hints": 3,
     "providerSuggestion": "tavily",
     "confidence": 0.68
+  }
+}
+```
+
+`memory/advice` 只记录建议元数据：
+
+```json
+{
+  "type": "memory/advice",
+  "data": {
+    "tool": "web_search",
+    "scope": "news.cn",
+    "confidence": 0.72
   }
 }
 ```
@@ -775,7 +792,7 @@ Memory 为 Router 提供先验分，Router 可以覆盖或降低该先验分。
 
 ### Phase 4：工具建议（依赖 before-tool 与 Router）
 
-- 增加只读 `before-tool` Hook 和 `ToolContext.memoryAdvice`。
+- 已增加只读 `before-tool` Hook 和 `ToolContext.memoryAdvice`。
 - 仅生成建议，不自动修改参数。
 - Web Search Router 是独立前置项目；Router 不存在时不实现 Provider 建议。
 
@@ -794,8 +811,9 @@ Memory 为 Router 提供先验分，Router 可以覆盖或降低该先验分。
 extractor 和测试基线已完成；Phase 1 的 `.dsh` 写入已完成；Phase 2 的检索和
 `memory/retrieve` trace 已完成，但 TUI `/memory` 尚未实现；Phase 3 的 Hook
 返回值和 Hint 注入已完成（默认关闭，`memory/hint` trace，最多 3 条、1,000
-字符，按 turnId 去重）。`before-tool`、Router、schema migration 和 `.dsh.bak`
-备份仍未实现。
+字符，按 turnId 去重）；Phase 4 的 `before-tool` Hook、`ToolContext.memoryAdvice`
+和确定性只读建议已完成（匹配工具且 `observations >= 3`，`memory/advice` trace，
+不含 Provider 建议）。Router、schema migration 和 `.dsh.bak` 备份仍未实现。
 
 ## 22. 验收标准
 
@@ -818,7 +836,7 @@ extractor 和测试基线已完成；Phase 1 的 `.dsh` 写入已完成；Phase 
 
 - v1 只记录经验，不改变工具行为和 Provider 选择。
 - Phase 3 后，Hint 能引导模型选择更合适的工具和参数。
-- Phase 4 后，Provider 建议能影响 Router 初始排序；显式 Provider 配置始终优先。
+- Phase 4 后，`before-tool` 能向 `ToolContext` 提供只读建议；Provider 建议需等 Router 落地后再影响初始排序，显式 Provider 配置始终优先。
 - Memory 不直接修改工具调用参数。
 
 ### 可迁移
