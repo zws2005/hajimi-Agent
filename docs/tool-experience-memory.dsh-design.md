@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | Phase 0/1/2/3 已实现（单文件插件）；TUI `/memory`、`before-tool`、Router 未实现；2026-12-07 完成 Hint 注入 |
+| 状态 | Phase 0/1/2/3 已实现（模块化插件）；TUI `/memory`、`before-tool`、Router 未实现；2026-12-07 完成 Hint 注入与模块拆分 |
 | 目标 | 为每个工具沉淀可检索、可解释、可迁移的经验，并影响后续工具调用 |
 | 实现形态 | Agent Plugin，不增加命令行工具 |
 | 存储形态 | 每个工具一个 `.dsh` 文件 |
@@ -71,9 +71,10 @@ src/core/plugins/tool-experience-memory/
 └── README.md
 ```
 
-实现状态：v1 使用单文件 `src/core/plugins/tool-experience-memory/index.ts`，
-上述多文件拆分是后续重构建议；当前不创建 `renderer.ts`、`policy.ts`、
-`redact.ts` 等独立文件。
+实现状态：当前按职责拆分为 `types.ts`（数据结构与版本常量）、`extract.ts`
+（观察提取与文本模板）、`store.ts`（`.dsh` 加载、写入和压缩）、`retrieve.ts`
+（检索、评分与 Hint 渲染）、`utils.ts`（共享小函数）和 `index.ts`
+（插件生命周期与统一导出）；`renderer.ts`、`policy.ts`、`redact.ts` 仍未创建。
 
 插件名称：
 
