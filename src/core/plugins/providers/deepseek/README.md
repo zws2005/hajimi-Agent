@@ -83,13 +83,14 @@ const result = await loop.run("抓取第一页");
 | `before-step` | `{ step, turnId, messages }` | 每次模型调用前 |
 | `before-tool` | `{ call, turnId, step, messages }` | 每个工具执行前，按工具调用并行触发 |
 | `after-tool` | `{ call, result, turnId?, step? }` | 每个工具执行完成后 |
-| `after-turn` | `{ output, steps }` | turn 结束前 |
+| `after-turn` | `{ output, steps, turnId? }` | turn 结束前 |
 
 Hook 可以返回 `AgentHookResult`：
 
 - `before-step` 返回的 `{ systemAppend }` 会被 AgentLoop 追加到系统提示，同一段文本在一轮内只追加一次。
 - `before-tool` 返回的 `{ memoryAdvice }` 会被附加到本次工具调用的 `ToolContext.memoryAdvice`，AgentLoop 不会修改工具参数。
 - 多个插件同时返回建议时，按注册顺序取第一个 `memoryAdvice`；其他 Hook 的返回值会被忽略。
+- `after-turn` 携带本轮 `turnId`，插件可只处理当前轮次的数据；不传时由插件自行兜底。
 
 ```ts
 context.on("before-step", ({ step }) =>

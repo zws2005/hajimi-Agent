@@ -65,6 +65,9 @@ export function createToolExperienceMemoryPlugin(
   const hintsEnabled =
     options.hintsEnabled ??
     envEnabled(process.env.HAJIMI_AGENT_MEMORY_HINTS, false);
+  const readOnly =
+    options.readOnly ??
+    envEnabled(process.env.HAJIMI_AGENT_MEMORY_READONLY, false);
   const stateDirectory = options.stateDirectory ?? defaultStateDirectory();
   const now = options.now ?? (() => new Date());
   const onTrace = options.onTrace;
@@ -104,7 +107,9 @@ export function createToolExperienceMemoryPlugin(
         const next = new ToolMemoryStore({
           stateDirectory,
           now,
-          onTrace: trace
+          onTrace: trace,
+          readOnly,
+          failureTtlDays: options.failureTtlDays
         });
         await next.load();
         store = next;
@@ -161,6 +166,7 @@ export function createToolExperienceMemoryPlugin(
 
       context.on("after-tool", (payload) =>
         safely("after-tool", () => {
+          if (readOnly) return;
           const current = store;
           if (!current) return;
           if (!TOOL_NAME_PATTERN.test(payload.call.name)) {
@@ -193,11 +199,12 @@ export function createToolExperienceMemoryPlugin(
         })
       );
 
-      context.on("after-turn", () =>
+      context.on("after-turn", (payload) =>
         safely("after-turn", async () => {
+          if (readOnly) return;
           const current = store;
           if (!current) return;
-          const count = current.finalizeAllPending();
+          const count = current.finalizeTurn(payload.turnId);
           if (count === 0) return;
           await current.flush();
           trace("memory/write", { entries: count });

@@ -67,6 +67,10 @@ export interface ToolExperienceMemoryOptions {
   enabled?: boolean;
   /** Inject retrieved experiences into the system prompt. Off by default. */
   hintsEnabled?: boolean;
+  /** Load experiences without updating or writing them. Off by default. */
+  readOnly?: boolean;
+  /** Retention period for failed experiences; defaults to 60 days. */
+  failureTtlDays?: number;
   now?: () => Date;
   onTrace?: ToolMemoryTraceHandler;
 }
@@ -85,10 +89,17 @@ export interface Observation {
 export interface LoadedDocument {
   document: ToolMemoryDocument;
   dirty: boolean;
+  /** Existing file should be backed up before the next write. */
+  migrated?: boolean;
+  compacted?: boolean;
 }
 
 export interface StoreOptions {
   stateDirectory: string;
   now: () => Date;
   onTrace?: ToolMemoryTraceHandler;
+  readOnly?: boolean;
+  failureTtlDays?: number;
 }
+
+export type ObservationAttribution = "positive" | "negative" | "neutral";

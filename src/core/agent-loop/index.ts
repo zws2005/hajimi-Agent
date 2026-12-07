@@ -197,7 +197,7 @@ export class AgentLoop {
             steps: step,
             usage: { ...usage }
           });
-          await plugins.emit("after-turn", { output: response.content, steps: step });
+          await plugins.emit("after-turn", { output: response.content, steps: step, turnId });
           const logPath = await session.persist(this.sessionDirectory);
           persisted = true;
           return {
@@ -265,7 +265,7 @@ export class AgentLoop {
         steps: this.maxSteps,
         usage: { ...usage }
       });
-      await plugins.emit("after-turn", { output: summary, steps: this.maxSteps });
+      await plugins.emit("after-turn", { output: summary, steps: this.maxSteps, turnId });
       const logPath = await session.persist(this.sessionDirectory);
       persisted = true;
       return {

@@ -27,6 +27,7 @@ export interface AgentHookMap {
   "after-turn": {
     output: string;
     steps: number;
+    turnId?: string;
   };
 }
 

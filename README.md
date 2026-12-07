@@ -16,7 +16,7 @@
 - Agent 工具：LLM 可通过 `web_search` 检索互联网，通过 `web_fetch` 阅读网页，通过 `crawl_url` 保存采集结果。
 - 联网研究：搜索后自动打开最相关的页面核实正文，再给出带来源链接的结论，避免只依据搜索摘要作答。
 - 持久化历史：保存 Agent Session 和运行 trace，并在 TUI 中浏览。
-- 工具经验记忆：自动把 `web_search`、`web_fetch`、`crawl_url` 的调用指标沉淀到 `data/memory/tools/*.dsh`，不保存原始 query、完整 URL 或网页正文；设置 `HAJIMI_AGENT_MEMORY_HINTS=1` 后每轮向模型注入最多 3 条高置信度经验（默认关闭）；`before-tool` 会为匹配工具提供只读 `memoryAdvice`，不修改调用参数。
+- 工具经验记忆：自动把 `web_search`、`web_fetch`、`crawl_url` 的调用指标沉淀到 `data/memory/tools/*.dsh`，不保存原始 query、完整 URL 或网页正文；`after-turn` 会按本轮结果更新置信度和过期时间，并自动压缩、合并重复经验和保留失败经验；设置 `HAJIMI_AGENT_MEMORY_HINTS=1` 后每轮向模型注入最多 3 条高置信度经验（默认关闭）；`before-tool` 会为匹配工具提供只读 `memoryAdvice`，不修改调用参数。
 - 连续对话：后续任务自动携带当前对话上下文，`/new` 可清空上下文开始新对话。
 - 全屏对话界面：内容区占满终端，输入框固定在底部，PageUp/PageDown 或鼠标滚轮浏览历史输出。
 - 过程折叠：`/details` 展开或收起工具调用与抓取进度。
@@ -304,7 +304,13 @@ data/memory/tools/*.dsh
 未过期经验（总长不超过 1,000 字符）作为“仅供参考”提示追加到系统提示；该开关默认关闭。
 工具调用前，`before-tool` 会为匹配工具、且累计至少 3 次观察的经验生成只读
 `memoryAdvice` 并附加到 `ToolContext`；AgentLoop 不会改写工具参数，Provider 建议需等 Router 落地。
-经验文件已在 `.gitignore` 中忽略。
+每轮结束后，`after-turn` 会按本轮结果更新置信度、观察数、成功率和过期时间；
+同一轮内重复的成功调用只让最后一次影响置信度。经验会自动压缩：删除过期低置信度条目、
+合并重复条目、保留高置信度失败经验；压缩或 schema 迁移前会生成 `.dsh.bak`。
+旧版 `.dsh` 会在加载时补齐缺失字段并迁移，无法识别的版本按损坏文件隔离。
+设置 `HAJIMI_AGENT_MEMORY_READONLY=1` 可把状态目录当作只读经验包：仍可检索、
+注入 Hint 和生成建议，但不会创建 `.salt`、写入 `.dsh` 或生成备份。
+经验文件已在 `.gitignore` 中忽略；插件不会上传或共享经验。
 
 ## 测试
 
@@ -320,6 +326,8 @@ npm test
 - 电影评论 JSON-LD 解析
 - Agent Loop、ToolRegistry、Provider 和 Session
 - 工具经验写入、脱敏、损坏文件与写失败隔离
+- `after-turn` 归因、失败经验 TTL、压缩合并与 `.dsh.bak`
+- schema 迁移、只读经验包与 `HAJIMI_AGENT_STATE_DIR`
 - `before-tool` 只读建议与工具参数不变性
 - TUI 历史会话读取与格式化
 

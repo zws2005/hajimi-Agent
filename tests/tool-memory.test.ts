@@ -111,25 +111,33 @@ function seededEntry(options: {
   confidence?: number;
   observations?: number;
   expiresAt?: string;
+  success?: boolean;
+  argsFingerprint?: string;
+  lastUsedAt?: string;
 }): Record<string, unknown> {
   const timestamp = FIXED_NOW.toISOString();
+  const success = options.success ?? true;
   return {
     id: options.id,
     scope: options.scope,
-    argsFingerprint: `hmac-sha256:${"a".repeat(64)}`,
+    argsFingerprint:
+      options.argsFingerprint ?? `hmac-sha256:${"a".repeat(64)}`,
     contextTags: options.scope.split(/[.\s:_-]+/),
     status: "final",
     outcome: {
-      success: true,
+      success,
       durationMs: 1000,
-      metrics: { successRate: 1, avgDurationMs: 1000 }
+      metrics: {
+        successRate: success ? 1 : 0,
+        avgDurationMs: 1000
+      }
     },
     lesson: options.lesson,
     lessonSource: "template",
     confidence: options.confidence ?? 0.9,
     observations: options.observations ?? 5,
     createdAt: timestamp,
-    lastUsedAt: timestamp,
+    lastUsedAt: options.lastUsedAt ?? timestamp,
     expiresAt:
       options.expiresAt ??
       new Date(FIXED_NOW.getTime() + 90 * 86_400_000).toISOString(),
@@ -815,6 +823,397 @@ test("expired memory entries are not injected as hints", async () => {
     assert.equal(results.length, 0);
   } finally {
     await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("repeated successful calls in one turn stay neutral except the last", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+  const args = { query: "NASA 新闻", topic: "news" };
+  const first = toolCall("call-repeat-1", "web_search", args);
+  const second = toolCall("call-repeat-2", "web_search", args);
+  const firstResult = toolResult(
+    first,
+    { provider: "tavily", results: [{ title: "A" }] },
+    false,
+    1000
+  );
+  const secondResult = toolResult(
+    second,
+    { provider: "tavily", results: [{ title: "A" }, { title: "B" }] },
+    false,
+    1500
+  );
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({
+        stateDirectory: root,
+        now: fixedNow
+      })
+    ]);
+    await registry.emit("after-tool", {
+      call: first,
+      result: firstResult,
+      turnId: "turn-repeat",
+      step: 1
+    });
+    await registry.emit("after-tool", {
+      call: second,
+      result: secondResult,
+      turnId: "turn-repeat",
+      step: 2
+    });
+    await registry.emit("after-turn", {
+      output: "done",
+      steps: 2,
+      turnId: "turn-repeat"
+    });
+    await registry.dispose();
+
+    const document = await readDocument(root, "web_search");
+    const entries = document.entries as Array<Record<string, unknown>>;
+    assert.equal(entries.length, 1);
+    const entry = entries[0]!;
+    const metrics = (entry.outcome as Record<string, unknown>)
+      .metrics as Record<string, unknown>;
+    assert.equal(entry.observations, 2);
+    assert.equal(metrics.successCount, 2);
+    assert.equal(metrics.failureCount, 0);
+    assert.ok(Math.abs(Number(entry.confidence) - 0.5875) < 1e-9);
+  } finally {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("failed experiences use the configured retention window", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+  const call = toolCall("call-fail-ttl", "web_fetch", {
+    url: "https://example.com/missing"
+  });
+  const result = toolResult(call, { error: "timeout" }, true, 2000);
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({
+        stateDirectory: root,
+        now: fixedNow,
+        failureTtlDays: 7
+      })
+    ]);
+    await registry.emit("after-tool", {
+      call,
+      result,
+      turnId: "turn-fail-ttl",
+      step: 1
+    });
+    await registry.emit("after-turn", {
+      output: "done",
+      steps: 1,
+      turnId: "turn-fail-ttl"
+    });
+    await registry.dispose();
+
+    const document = await readDocument(root, "web_fetch");
+    const entry = (document.entries as Array<Record<string, unknown>>)[0]!;
+    const metrics = (entry.outcome as Record<string, unknown>)
+      .metrics as Record<string, unknown>;
+    assert.equal(
+      entry.expiresAt,
+      new Date(FIXED_NOW.getTime() + 7 * 86_400_000).toISOString()
+    );
+    assert.equal(metrics.successRate, 0);
+    assert.equal(metrics.successCount, 0);
+    assert.equal(metrics.failureCount, 1);
+    assert.ok(Math.abs(Number(entry.confidence) - 0.3) < 1e-9);
+  } finally {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("compaction drops expired low-confidence entries and keeps failures", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  const expired = new Date(
+    FIXED_NOW.getTime() - 86_400_000
+  ).toISOString();
+  const traces: string[] = [];
+  await writeMemoryDocument(root, "web_search", [
+    seededEntry({
+      id: "exp_low_failure",
+      scope: "web_search.news.zh",
+      lesson: "web_search web_search.news.zh：失败",
+      confidence: 0.2,
+      success: false,
+      expiresAt: expired
+    }),
+    seededEntry({
+      id: "exp_high_failure",
+      scope: "web_search.news.en",
+      lesson: "web_search web_search.news.en：失败",
+      confidence: 0.8,
+      success: false,
+      expiresAt: expired
+    }),
+    seededEntry({
+      id: "exp_low_success",
+      scope: "web_search.general.zh",
+      lesson: "web_search web_search.general.zh：成功",
+      confidence: 0.2,
+      expiresAt: expired
+    }),
+    seededEntry({
+      id: "exp_recent_success",
+      scope: "web_search.general.en",
+      lesson: "web_search web_search.general.en：成功"
+    })
+  ]);
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+  const call = toolCall("call-compact", "web_search", {
+    query: "NASA 新闻",
+    topic: "news"
+  });
+  const result = toolResult(call, {
+    provider: "tavily",
+    results: [{ title: "A" }]
+  });
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({
+        stateDirectory: root,
+        now: fixedNow,
+        onTrace: (type) => traces.push(type)
+      })
+    ]);
+    await registry.emit("after-tool", {
+      call,
+      result,
+      turnId: "turn-compact",
+      step: 1
+    });
+    await registry.emit("after-turn", {
+      output: "done",
+      steps: 1,
+      turnId: "turn-compact"
+    });
+    await registry.dispose();
+
+    const document = await readDocument(root, "web_search");
+    const ids = (document.entries as Array<Record<string, unknown>>).map(
+      (entry) => entry.id
+    );
+    assert.equal(ids.includes("exp_low_failure"), false);
+    assert.equal(ids.includes("exp_low_success"), false);
+    assert.equal(ids.includes("exp_high_failure"), true);
+    assert.equal(ids.includes("exp_recent_success"), true);
+    assert.equal(ids.length, 3);
+    assert.equal(traces.includes("memory/compact"), true);
+
+    const names = await readdir(
+      path.join(root, "memory", "tools")
+    );
+    assert.equal(names.includes("web_search.dsh.bak"), true);
+  } finally {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("legacy entries are migrated with defaults and a backup", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  const toolsDirectory = path.join(root, "memory", "tools");
+  const traces: string[] = [];
+  await mkdir(toolsDirectory, { recursive: true });
+  const timestamp = FIXED_NOW.toISOString();
+  await writeFile(
+    path.join(toolsDirectory, "web_search.dsh"),
+    `${JSON.stringify(
+      {
+        kind: "zws-agent.tool-memory",
+        tool: "web_search",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        entries: [
+          {
+            scope: "web_search.news.zh",
+            argsFingerprint: "hmac-sha256:legacy",
+            status: "final",
+            outcome: { success: true, durationMs: 500 },
+            lesson: "legacy lesson",
+            confidence: 0.7,
+            provenance: {
+              sessionId: "session-legacy",
+              turnId: "turn-legacy",
+              toolCallId: "call-legacy"
+            }
+          }
+        ]
+      },
+      null,
+      2
+    )}\n`,
+    { encoding: "utf8" }
+  );
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({
+        stateDirectory: root,
+        now: fixedNow,
+        onTrace: (type) => traces.push(type)
+      })
+    ]);
+    await registry.dispose();
+
+    const document = await readDocument(root, "web_search");
+    assert.equal(document.kind, "hajimi-agent.tool-memory");
+    assert.equal(document.schemaVersion, 1);
+    const entry = (document.entries as Array<Record<string, unknown>>)[0]!;
+    assert.match(String(entry.id), /^exp_/);
+    assert.deepEqual(entry.contextTags, []);
+    assert.deepEqual(
+      (entry.outcome as Record<string, unknown>).metrics,
+      {}
+    );
+    assert.equal(entry.lessonSource, "template");
+    assert.equal(entry.lesson, "legacy lesson");
+    assert.equal(entry.observations, 1);
+
+    const names = await readdir(toolsDirectory);
+    assert.equal(names.includes("web_search.dsh.bak"), true);
+    assert.equal(
+      names.some((name) => name.includes(".corrupt-")),
+      false
+    );
+    assert.equal(traces.includes("memory/migrate"), true);
+  } finally {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("read-only experience pack serves hints without writing", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  await writeMemoryDocument(root, "web_search", [
+    seededEntry({
+      id: "exp_readonly",
+      scope: "web_search.general.zh",
+      lesson: "web_search web_search.general.zh：5 次调用，成功率 100%"
+    })
+  ]);
+  const file = path.join(root, "memory", "tools", "web_search.dsh");
+  const before = await readFile(file, "utf8");
+  const traces: string[] = [];
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+  const call = toolCall("call-readonly", "web_search", {
+    query: "NASA",
+    topic: "news"
+  });
+  const result = toolResult(call, {
+    provider: "tavily",
+    results: [{ title: "A" }]
+  });
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({
+        stateDirectory: root,
+        now: fixedNow,
+        hintsEnabled: true,
+        readOnly: true,
+        onTrace: (type) => traces.push(type)
+      })
+    ]);
+    const hints = await registry.emit("before-step", {
+      step: 1,
+      turnId: "turn-readonly",
+      messages: [{ role: "user", content: "请用 web_search 查询" }]
+    });
+    assert.equal(hints.length, 1);
+    assert.match(hints[0]?.systemAppend ?? "", /web_search\.general\.zh/);
+
+    await registry.emit("after-tool", {
+      call,
+      result,
+      turnId: "turn-readonly",
+      step: 1
+    });
+    await registry.emit("after-turn", {
+      output: "done",
+      steps: 1,
+      turnId: "turn-readonly"
+    });
+    await registry.dispose();
+
+    assert.equal(await readFile(file, "utf8"), before);
+    const memoryNames = await readdir(path.join(root, "memory"));
+    assert.equal(memoryNames.includes(".salt"), false);
+    const toolNames = await readdir(path.join(root, "memory", "tools"));
+    assert.equal(
+      toolNames.some(
+        (name) => name.endsWith(".bak") || name.includes(".tmp-")
+      ),
+      false
+    );
+    assert.equal(traces.includes("memory/update"), false);
+    assert.equal(traces.includes("memory/write"), false);
+  } finally {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("HAJIMI_AGENT_STATE_DIR selects the default memory root", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hajimi-memory-"));
+  const previous = process.env.HAJIMI_AGENT_STATE_DIR;
+  process.env.HAJIMI_AGENT_STATE_DIR = root;
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, new ToolRegistry());
+  const call = toolCall("call-env", "web_search", {
+    query: "typescript",
+    topic: "general"
+  });
+  const result = toolResult(call, {
+    provider: "tavily",
+    results: [{ title: "TS" }]
+  });
+
+  try {
+    await registry.setup([
+      createToolExperienceMemoryPlugin({ now: fixedNow })
+    ]);
+    await registry.emit("after-tool", {
+      call,
+      result,
+      turnId: "turn-env",
+      step: 1
+    });
+    await registry.emit("after-turn", {
+      output: "done",
+      steps: 1,
+      turnId: "turn-env"
+    });
+    await registry.dispose();
+
+    const document = await readDocument(root, "web_search");
+    assert.equal((document.entries as unknown[]).length, 1);
+  } finally {
+    await registry.dispose();
+    if (previous === undefined) {
+      delete process.env.HAJIMI_AGENT_STATE_DIR;
+    } else {
+      process.env.HAJIMI_AGENT_STATE_DIR = previous;
+    }
     await rm(root, { recursive: true, force: true });
   }
 });

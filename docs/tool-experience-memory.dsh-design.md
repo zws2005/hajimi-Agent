@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | Phase 0/1/2/3/4 已实现（模块化插件）；TUI `/memory`、Router 未实现；2026-12-07 完成 Hint 注入、模块拆分与只读 `before-tool` 建议 |
+| 状态 | Phase 0/1/2/3/4/5/6 已实现（模块化插件）；TUI `/memory`、Router 未实现；2026-12-07 完成归因闭环、压缩、schema 迁移与只读经验包 |
 | 目标 | 为每个工具沉淀可检索、可解释、可迁移的经验，并影响后续工具调用 |
 | 实现形态 | Agent Plugin，不增加命令行工具 |
 | 存储形态 | 每个工具一个 `.dsh` 文件 |
@@ -33,6 +33,7 @@
 - 不让插件静默重写工具参数。
 - 不在第一版引入向量数据库或外部模型依赖。
 - 不实现独立 CLI 管理工具。
+- 不默认上传、同步或共享用户经验；只读经验包由用户显式复制。
 - Web Search Router 和 Provider 建议仍不在当前范围；Hint 注入和只读 `before-tool` 建议已实现。
 
 ## 4. 核心理念
@@ -399,7 +400,7 @@ after-turn / dispose 批量 flush
 
 ### 10.5 after-turn
 
-Turn 结束后修正归因：
+Turn 结束后修正归因。AgentLoop 在 `after-turn` payload 中传入本轮 `turnId`，插件只终结该 turn 的 pending 观察，不会误处理其他轮次或崩溃遗留的数据：
 
 - 将本轮 `pending` 条目转为 `final`，更新 `confidence`、`observations`、`lastUsedAt` 和 `expiresAt`；
 - 任务是否最终成功；
@@ -407,7 +408,18 @@ Turn 结束后修正归因：
 - 是否重复搜索；
 - 是否因为缺少 Cookie 或 Key 失败；
 - 只有能明确归因的结果才更新置信度，无法判定时保持中性；
-- flush 本轮所有 dirty 的 `.dsh`。
+- flush 本轮所有 dirty 的 `.dsh`，并在此阶段执行压缩。
+
+当前实现的轮次内归因规则：
+
+```text
+失败观察                                   → negative
+成功，但同一 turn 内之后还有
+  相同 scope + argsFingerprint 的成功观察  → neutral
+其余成功观察（最后一次）                    → positive
+```
+
+失败观察始终为 negative；重复成功调用只让最后一次影响置信度，避免同一轮重复调用把置信度刷高。`neutral` 仍计入 `observations` 和成功率指标，但不更新 `confidence`。`after-turn` 未携带 `turnId` 时按全部 pending 处理，并在 `dispose()` 中兜底 flush。
 
 ### 10.6 dispose
 
@@ -451,9 +463,13 @@ after-tool 按 `scope + argsFingerprint` 合并，生成或更新 pending 观察
 ```text
 observations += 1（每个 final 观察只计一次）
 lastUsedAt = now
-confidence = alpha * current + (1 - alpha) * previous
-outcome.metrics = 最近窗口的聚合指标（建议保留最近 20 次）
+confidence = alpha * observed + (1 - alpha) * previous   // observed 为 1 或 0
+outcome.metrics = 聚合指标（successRate、avgDurationMs、successCount、failureCount）
+expiresAt = now + TTL
+lesson = 由确定性模板根据最新聚合指标重建
 ```
+
+`neutral` 观察计入 `observations` 和成功率，但不更新 `confidence`。成功经验 TTL 为 90 天，新闻类为 30 天，失败经验默认 60 天且可用 `failureTtlDays` 覆盖。更新后立即执行一次内存压缩；压缩或迁移后的首次落盘会先保留 `.dsh.bak`。
 
 不保存每次工具完整输出。进程崩溃时遗留的 pending 条目在下次加载时丢弃，或按已过期处理。
 
@@ -555,12 +571,13 @@ Memory 不能单独决定最终 Provider。
 | 缺少 Cookie 导致风控 | 环境或凭证问题 |
 | Provider 安全拒绝 | 安全策略 |
 
-v1 只做可判定的归因：
+当前版本只做可判定的归因：
 
-- 成功信号按优先级：本轮正常结束并给出最终总结；工具结果为非错误且非空；后续步骤没有对同一查询重复调用同一工具。
-- 一轮多次工具调用时，按每个 `toolCallId` 记录观察，最终成功只归因到实际参与且结果被使用的调用。
-- 模型未使用结果但工具本身成功，不算 Provider 失败。
-- 无法判定时保持 pending/中性，不做猜测性扣分。
+- 工具结果 `isError = true` 记为失败观察；其余记为成功观察。
+- 同一轮内同一 `scope + argsFingerprint` 成功调用多次时，只有最后一次记为 `positive`，之前的成功观察记为 `neutral`（不改变置信度，避免重复调用刷高分数）。
+- 失败观察始终记为 `negative`，不受同轮后续调用影响。
+- 不以“模型是否使用结果”或“任务最终是否成功”推断 Provider 质量，避免把模型行为错误归因给工具或 Provider。
+- 空结果当前仍按工具成功记录（结果数量写入指标），是否空结果可作为后续的独立评分维度。
 
 如果错误归因，会导致记忆污染，必须避免。
 
@@ -577,17 +594,18 @@ v1 只做可判定的归因：
 
 ```text
 newConfidence =
-  alpha * currentObservation
+  alpha * observed
   + (1 - alpha) * oldConfidence
 ```
 
-建议：
+`observed` 为 1（positive）或 0（negative）；`neutral` 不更新置信度。当前实现：
 
-- Provider 速度：`alpha = 0.35`
-- Provider 质量：`alpha = 0.25`
-- 环境/登录经验：`alpha = 0.15`
-- 新闻类经验衰减更快
-- API 兼容性和凭证经验衰减更慢
+- 默认：`alpha = 0.30`
+- `web_search.*` / `web_fetch.*`（Provider 质量）：`alpha = 0.25`
+- `crawl_url.*`（环境/登录/站点风控）：`alpha = 0.15`
+- 新闻类经验 TTL 更短（30 天）；成功经验 TTL 90 天
+- 失败经验默认保留 60 天，可用 `failureTtlDays` 覆盖
+- 少于 3 次观察不进入 Hint 或建议
 
 ## 16. `.dsh` 压缩
 
@@ -596,20 +614,24 @@ newConfidence =
 ```text
 maxEntriesPerTool: 200
 maxEntriesPerScope: 50
+maxFailuresPerScope: 10
 maxFileBytes: 1 MB
 maxHintsPerTool: 3
 maxLessonChars: 200
+maxPendingPerTurn: 100
 ```
 
-压缩原则：
+压缩原则（实现顺序）：
 
-- 删除过期且低置信度经验；
-- 合并相同 scope 的重复经验；
-- 保留高置信度失败经验；
-- 保留近期快速命中经验；
-- 保留健康状态和冷却信息；
-- 写入压缩前保留 `.dsh.bak`；
-- 压缩与普通写入都走批量 flush，不按单次观察重写文件。
+1. 删除已过期且 `confidence < 0.5` 的经验；
+2. 合并 `scope + argsFingerprint` 相同的重复经验，观察数、成功率、置信度和耗时按权重合并；
+3. 每个 scope 先保留最多 10 条高置信度失败经验，再按最近使用时间填充到 50 条；
+4. 每个工具最多保留 200 条，按 `lastUsedAt` 淘汰；
+5. 如果序列化后超过 1 MB，分批淘汰最旧经验后重试；
+6. 压缩或迁移后的首次写入先复制 `.dsh.bak`，再原子替换；
+7. 压缩与普通写入都走批量 flush，不按单次观察重写文件。
+
+压缩由 `after-turn` / `dispose` 的 flush 以及每次经验更新触发，并通过 `memory/compact` trace 记录压缩前后条数。无变化时不会创建备份或重写文件。
 
 ## 17. 可迁移性
 
@@ -621,7 +643,7 @@ maxLessonChars: 200
 HAJIMI_AGENT_STATE_DIR=
 ```
 
-统一控制。
+统一控制。未设置时使用项目根目录下的 `data/`；插件选项 `stateDirectory` 优先于环境变量。
 
 迁移方法：
 
@@ -630,15 +652,28 @@ HAJIMI_AGENT_STATE_DIR=
 到新项目或新机器的 HAJIMI_AGENT_STATE_DIR
 ```
 
+也可以用只读经验包的方式共享：
+
+```dotenv
+HAJIMI_AGENT_MEMORY_READONLY=1
+```
+
+只读模式仍会加载、检索、注入 Hint 和生成 `memoryAdvice`，但不会创建目录或 `.salt`、不会把 pending 写入文件、不会重命名损坏文件，也不会创建 `.dsh.bak`。适合把经验包挂载给多个项目复用。
+
 ### 17.2 迁移要求
 
 - `.dsh` 使用相对 scope，不保存项目绝对路径。
 - schema 通过 `schemaVersion` 升级。
-- 加载时支持旧版本迁移。
-- 未知字段保留，便于向后兼容。
-- 迁移前生成备份。
+- 加载时支持旧版本迁移：
+  - 接受当前 kind 和旧版 `zws-agent.tool-memory`；
+  - `schemaVersion` 缺失视为 v1，不支持的版本按损坏文件处理；
+  - 缺失的 `id`、`status`、`contextTags`、`metrics`、`lessonSource`、`observations`、时间戳和 provenance 使用默认值补齐；
+  - 未知字段原样保留，便于向后兼容；
+  - `pending` 或缺少有效 `outcome.success` 的条目在迁移时丢弃。
+- 迁移前生成 `.dsh.bak`；迁移写入后记录 `memory/migrate` trace。
 - 迁移失败只禁用相关经验，不阻止 Agent 启动。
 - 不在 `.dsh` 中保存 Provider 端点以外的环境专属配置。
+- 不默认上传、同步或共享经验；只读经验包由用户显式复制，插件不会主动发起网络请求。
 
 ### 17.3 项目隔离
 
@@ -696,6 +731,7 @@ memory/hint
 memory/advice
 memory/write
 memory/update
+memory/migrate
 memory/compact
 memory/error
 ```
@@ -813,17 +849,27 @@ extractor 和测试基线已完成；Phase 1 的 `.dsh` 写入已完成；Phase 
 返回值和 Hint 注入已完成（默认关闭，`memory/hint` trace，最多 3 条、1,000
 字符，按 turnId 去重）；Phase 4 的 `before-tool` Hook、`ToolContext.memoryAdvice`
 和确定性只读建议已完成（匹配工具且 `observations >= 3`，`memory/advice` trace，
-不含 Provider 建议）。Router、schema migration 和 `.dsh.bak` 备份仍未实现。
+不含 Provider 建议）；Phase 5 的 `after-turn` 归因、置信度/过期更新、压缩、
+冲突合并和失败经验保留已完成；Phase 6 的 `HAJIMI_AGENT_STATE_DIR`、schema
+迁移、`.dsh.bak` 和只读经验包（`HAJIMI_AGENT_MEMORY_READONLY=1`）已完成。
+Router 和 TUI `/memory` 仍未实现；插件不会上传或共享用户经验。
 
 ## 22. 验收标准
 
 ### 写入
 
 - 每个工具都有对应 `.dsh`。
-- 工具调用后自动更新：`after-tool` 写入 pending，`after-turn` 批量落盘。
+- 工具调用后自动更新：`after-tool` 写入 pending，`after-turn` 按本轮 `turnId` 终结并批量落盘。
 - 写入采用原子替换，单次工具调用不强制 fsync。
 - `after-tool` 写失败不影响工具结果和 Agent 结束。
 - 进程异常时旧文件仍可读取。
+
+### 反馈闭环
+
+- 失败观察降低置信度，成功观察提高置信度，同轮重复成功只计最后一次。
+- 置信度按工具类别使用不同 alpha，过期时间按成功/失败/新闻类分别计算。
+- 压缩会删除过期低置信度经验、合并重复经验、保留高置信度失败经验。
+- 压缩或迁移写入前生成 `.dsh.bak`。
 
 ### 检索
 
@@ -841,10 +887,12 @@ extractor 和测试基线已完成；Phase 1 的 `.dsh` 写入已完成；Phase 
 
 ### 可迁移
 
+- `HAJIMI_AGENT_STATE_DIR` 能改变默认状态根目录。
 - 复制 state 目录后经验可继续使用。
 - Linux/Windows 路径均可用。
 - 非 git 项目也能生成稳定的 project key。
-- schema 升级后可读取旧 `.dsh`。
+- schema 升级后可读取旧 `.dsh`，缺失字段使用默认值，未知字段保留。
+- 只读经验包可被读取和检索，但不产生任何写入、备份或 `.salt`。
 - 单个 `.dsh` 损坏不会阻止 Agent 启动。
 - 重复 `setup()`、`dispose()` 后再次启动仍可正常工作。
 
