@@ -80,9 +80,20 @@ const result = await loop.run("抓取第一页");
 
 | Hook | 参数 | 执行时机 |
 | --- | --- | --- |
-| `before-step` | `{ step, messages }` | 每次模型调用前 |
+| `before-step` | `{ step, turnId, messages }` | 每次模型调用前 |
 | `after-tool` | `{ call, result, turnId?, step? }` | 每个工具执行完成后 |
 | `after-turn` | `{ output, steps }` | turn 结束前 |
+
+Hook 可以返回 `{ systemAppend?: string }`。`before-step` 返回的文本会被
+AgentLoop 追加到系统提示，同一段文本在一轮内只追加一次；其他 Hook 的返回值会被忽略。
+
+```ts
+context.on("before-step", ({ step }) =>
+  step === 1
+    ? { systemAppend: "工具经验提示（仅供参考）：中文新闻优先使用已配置的搜索后端。" }
+    : undefined
+);
+```
 
 Hook 可以异步执行；插件异常会终止当前 Agent 运行，并触发已安装插件的 `dispose()`。
 

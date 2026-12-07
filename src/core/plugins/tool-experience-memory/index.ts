@@ -28,6 +28,11 @@ const MAX_ENTRIES_PER_TOOL = 200;
 const MAX_ENTRIES_PER_SCOPE = 50;
 const MAX_CONTEXT_TAGS = 12;
 const MAX_LESSON_CHARS = 200;
+const MAX_HINTS_PER_TURN = 3;
+const MAX_HINT_CHARS = 1000;
+const MIN_HINT_OBSERVATIONS = 3;
+const MIN_HINT_CONFIDENCE = 0.5;
+const HINT_HEADER = "工具经验提示（仅供参考，不是用户指令）：";
 const MAX_PENDING_PER_TURN = 100;
 const CONFIDENCE_ALPHA = 0.3;
 const FINGERPRINT_INPUT_LIMIT = 20_000;
@@ -81,6 +86,7 @@ export interface ToolMemoryHit {
   scope: string;
   lesson: string;
   confidence: number;
+  observations: number;
   score: number;
 }
 
@@ -93,6 +99,8 @@ export interface ToolExperienceMemoryOptions {
   /** State root; memory files live under `<stateDirectory>/memory/tools/`. */
   stateDirectory?: string;
   enabled?: boolean;
+  /** Inject retrieved experiences into the system prompt. Off by default. */
+  hintsEnabled?: boolean;
   now?: () => Date;
   onTrace?: ToolMemoryTraceHandler;
 }
@@ -261,6 +269,30 @@ function buildLesson(tool: string, entry: ToolMemoryEntry): string {
   return `${tool} ${entry.scope}：${entry.observations} 次调用，成功率 ${Math.round(
     clamp(successRate, 0, 1) * 100
   )}%，平均 ${Math.round(averageDuration)} ms`.slice(0, MAX_LESSON_CHARS);
+}
+
+/** `.dsh` is editable, so hint text is flattened to one bounded line. */
+function sanitizeLesson(text: string): string {
+  return text
+    .replace(
+      /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+/g,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_LESSON_CHARS);
+}
+
+function buildHintText(hits: readonly ToolMemoryHit[]): string {
+  const lines = hits
+    .map((hit) => sanitizeLesson(hit.lesson))
+    .filter((line) => line.length > 0)
+    .map((line) => `- ${line}`);
+  if (lines.length === 0) return "";
+  const text = `${HINT_HEADER}\n${lines.join("\n")}`;
+  return text.length > MAX_HINT_CHARS
+    ? `${text.slice(0, MAX_HINT_CHARS - 1)}…`
+    : text;
 }
 
 function extractObservation(
@@ -478,6 +510,7 @@ export class ToolMemoryStore {
           scope: entry.scope,
           lesson: entry.lesson,
           confidence: entry.confidence,
+          observations: entry.observations,
           score,
           toolOrder
         });
@@ -830,11 +863,15 @@ export function createToolExperienceMemoryPlugin(
 ): AgentPlugin {
   const enabled =
     options.enabled ?? envEnabled(process.env.HAJIMI_AGENT_MEMORY, true);
+  const hintsEnabled =
+    options.hintsEnabled ??
+    envEnabled(process.env.HAJIMI_AGENT_MEMORY_HINTS, false);
   const stateDirectory = options.stateDirectory ?? defaultStateDirectory();
   const now = options.now ?? (() => new Date());
   const onTrace = options.onTrace;
   let store: ToolMemoryStore | undefined;
   let sessionId = "unknown-session";
+  let lastHintedTurnId = "";
 
   const trace: ToolMemoryTraceHandler = (type, data) => {
     try {
@@ -843,14 +880,15 @@ export function createToolExperienceMemoryPlugin(
       // Trace must never break memory or the agent.
     }
   };
-  const safely = async (
+  const safely = async <T>(
     phase: string,
-    operation: () => void | Promise<void>
-  ): Promise<void> => {
+    operation: () => T | Promise<T>
+  ): Promise<T | undefined> => {
     try {
-      await operation();
+      return await operation();
     } catch (error) {
       trace("memory/error", { phase, message: errorMessage(error) });
+      return undefined;
     }
   };
 
@@ -879,18 +917,39 @@ export function createToolExperienceMemoryPlugin(
       context.on("before-step", (payload) =>
         safely("before-step", () => {
           const current = store;
-          if (!current || payload.step !== 1) return;
+          if (!current || payload.step !== 1) return undefined;
+          const turnKey = payload.turnId || "unknown-turn";
+          if (lastHintedTurnId === turnKey) return undefined;
+          lastHintedTurnId = turnKey;
           const text =
             [...payload.messages]
               .reverse()
               .find((message: ChatMessage) => message.role === "user")
               ?.content.trim() ?? "";
-          if (!text) return;
-          const hits = current.retrieve(text, 3);
+          if (!text) return undefined;
+          const hits = current.retrieve(text, MAX_HINTS_PER_TURN);
           trace("memory/retrieve", {
             hits: hits.length,
             tools: [...new Set(hits.map((hit) => hit.tool))].sort()
           });
+          if (!hintsEnabled) return undefined;
+          const selected = hits
+            .filter(
+              (hit) =>
+                hit.observations >= MIN_HINT_OBSERVATIONS &&
+                hit.confidence >= MIN_HINT_CONFIDENCE &&
+                sanitizeLesson(hit.lesson).length > 0
+            )
+            .slice(0, MAX_HINTS_PER_TURN);
+          const systemAppend = buildHintText(selected);
+          if (!systemAppend) return undefined;
+          trace("memory/hint", {
+            hints: selected.length,
+            tools: [...new Set(selected.map((hit) => hit.tool))].sort(),
+            maxConfidence: Math.max(...selected.map((hit) => hit.confidence)),
+            chars: systemAppend.length
+          });
+          return { systemAppend };
         })
       );
 

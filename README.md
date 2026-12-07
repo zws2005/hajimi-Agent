@@ -16,7 +16,7 @@
 - Agent 工具：LLM 可通过 `web_search` 检索互联网，通过 `web_fetch` 阅读网页，通过 `crawl_url` 保存采集结果。
 - 联网研究：搜索后自动打开最相关的页面核实正文，再给出带来源链接的结论，避免只依据搜索摘要作答。
 - 持久化历史：保存 Agent Session 和运行 trace，并在 TUI 中浏览。
-- 工具经验记忆：自动把 `web_search`、`web_fetch`、`crawl_url` 的调用指标沉淀到 `data/memory/tools/*.dsh`，不保存原始 query、完整 URL 或网页正文。
+- 工具经验记忆：自动把 `web_search`、`web_fetch`、`crawl_url` 的调用指标沉淀到 `data/memory/tools/*.dsh`，不保存原始 query、完整 URL 或网页正文；设置 `HAJIMI_AGENT_MEMORY_HINTS=1` 后每轮向模型注入最多 3 条高置信度经验（默认关闭）。
 - 连续对话：后续任务自动携带当前对话上下文，`/new` 可清空上下文开始新对话。
 - 全屏对话界面：内容区占满终端，输入框固定在底部，PageUp/PageDown 或鼠标滚轮浏览历史输出。
 - 过程折叠：`/details` 展开或收起工具调用与抓取进度。
@@ -299,7 +299,10 @@ TUI 重启后会读取历史会话摘要。`/details off` 会隐藏后续工具�
 data/memory/tools/*.dsh
 ```
 
-默认开启；`HAJIMI_AGENT_MEMORY=0` 关闭，`HAJIMI_AGENT_STATE_DIR` 可迁移状态目录。经验文件已在 `.gitignore` 中忽略。
+默认开启；`HAJIMI_AGENT_MEMORY=0` 关闭，`HAJIMI_AGENT_STATE_DIR` 可迁移状态目录。
+设置 `HAJIMI_AGENT_MEMORY_HINTS=1` 后，Agent 每轮第一步会把最多 3 条高置信度、
+未过期经验（总长不超过 1,000 字符）作为“仅供参考”提示追加到系统提示；该开关默认关闭。
+经验文件已在 `.gitignore` 中忽略。
 
 ## 测试
 

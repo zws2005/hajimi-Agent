@@ -4,11 +4,14 @@ import type {
   AgentHook,
   AgentHookMap,
   AgentHookName,
+  AgentHookResult,
   AgentPlugin,
   PluginContext
 } from ".";
 
-type AnyHook = (payload: unknown) => void | Promise<void>;
+type AnyHook = (
+  payload: unknown
+) => void | AgentHookResult | Promise<void | AgentHookResult>;
 
 export class PluginRegistry {
   private readonly plugins: AgentPlugin[] = [];
@@ -46,13 +49,21 @@ export class PluginRegistry {
     return () => handlers.delete(internal);
   }
 
-  async emit<K extends AgentHookName>(name: K, payload: AgentHookMap[K]): Promise<void> {
-    if (this.disposed) return;
+  async emit<K extends AgentHookName>(
+    name: K,
+    payload: AgentHookMap[K]
+  ): Promise<AgentHookResult[]> {
+    if (this.disposed) return [];
     const handlers = this.handlers.get(name);
-    if (!handlers) return;
+    if (!handlers) return [];
+    const results: AgentHookResult[] = [];
     for (const handler of handlers) {
-      await handler(payload);
+      const result = await handler(payload);
+      if (result && typeof result.systemAppend === "string") {
+        results.push(result);
+      }
     }
+    return results;
   }
 
   async dispose(): Promise<void> {

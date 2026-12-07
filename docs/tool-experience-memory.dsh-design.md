@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | Phase 0/1 已实现（单文件插件）；Hint、before-tool、Router 未实现；2026-12-03 按现有代码校正前提与范围 |
+| 状态 | Phase 0/1/2/3 已实现（单文件插件）；TUI `/memory`、`before-tool`、Router 未实现；2026-12-07 完成 Hint 注入 |
 | 目标 | 为每个工具沉淀可检索、可解释、可迁移的经验，并影响后续工具调用 |
 | 实现形态 | Agent Plugin，不增加命令行工具 |
 | 存储形态 | 每个工具一个 `.dsh` 文件 |
@@ -33,7 +33,7 @@
 - 不让插件静默重写工具参数。
 - 不在第一版引入向量数据库或外部模型依赖。
 - 不实现独立 CLI 管理工具。
-- 第一版不实现 Hint 注入、`before-tool` 和 Web Search Router。
+- `before-tool` 和 Web Search Router 仍不在当前范围；Hint 注入已在 Phase 3 实现。
 
 ## 4. 核心理念
 
@@ -112,7 +112,7 @@ WebSearchService / WebFetchService
 
 | 设想能力 | 现状 | 对设计的影响 |
 | --- | --- | --- |
-| `before-step` 注入 Hint | Hook payload 只读，返回值被忽略，AgentLoop 不消费 | Phase 3 需扩展 Hook API，例如允许返回 `{ systemAppend?: string }` |
+| `before-step` 注入 Hint | 已扩展：Hook 可返回 `{ systemAppend }`，AgentLoop 追加到系统提示 | Phase 3 已实现，同一段提示在一轮内只追加一次 |
 | `before-tool` | 未实现；现有 Hook 只有 `before-step`、`after-tool`、`after-turn` | 需要改 HookMap、PluginRegistry、AgentLoop 和测试，列为 Phase 4 前置 |
 | `ToolContext.memoryAdvice` | `ToolContext` 只有 `sessionId`、`signal` | 现有工具和 service 都不会读取建议，v1 不引入 |
 | Web Search Router | 不存在；`createSearchProvider()` 只按环境变量选择，`WebSearchService` 永久缓存首个 Provider | Memory 不能改变运行中的 Provider；Router 作为独立前置项目 |
@@ -120,7 +120,7 @@ WebSearchService / WebFetchService
 | Hook 异常隔离 | `emit()` 直接 await，handler 抛错会使整轮 Agent 失败 | Memory 插件必须捕获自身全部异常，写失败不得影响工具结果 |
 | 插件生命周期 | `PluginRegistry` 每轮新建，preset 中的插件实例跨轮复用，`setup()` 每轮调用 | `setup()` 必须幂等，内存缓存可跨轮保留，`dispose()` 后再次 `setup()` 要能恢复 |
 
-因此本文档把 Hint、Advice 和 Router 相关能力拆成依赖前置的后续阶段；v1 只做写入和检索。
+Hint 已在 Phase 3 实现；`before-tool`、Advice 和 Router 相关能力仍拆成依赖前置的后续阶段。
 
 ## 7. `.dsh` 目录与命名
 
@@ -332,7 +332,7 @@ crawl_url.movie-review
 - 只输出高置信度、未过期经验；
 - 明确标记为“经验提示，仅供参考”；
 - 每轮只在第一步注入一次，按 turnId 去重，后续步骤不重复注入；
-- 注入能力依赖 Hook API 扩展（见 6.1）；扩展前本阶段只做检索和 Trace，不进入模型上下文。
+- 注入能力已由 `before-step` 返回值实现，`HAJIMI_AGENT_MEMORY_HINTS` 默认关闭。
 
 ### 10.3 before-tool
 
@@ -494,7 +494,7 @@ memoryScore =
 
 ### 13.1 模型提示
 
-`before-step` 注入简短经验。该能力依赖 `before-step` 可追加系统提示的 Hook 扩展；扩展完成前，Hint 只写入 Trace，不进入模型上下文。每轮只注入一次，并计入 32,000 字符的历史预算。
+`before-step` 返回 `{ systemAppend }` 注入简短经验，AgentLoop 会将其追加到系统提示。每轮只注入一次，最多 3 条、总长度不超过 1,000 字符，并计入 32,000 字符的历史预算。
 
 ```text
 工具经验提示（仅供参考）：
@@ -791,8 +791,10 @@ Memory 为 Router 提供先验分，Router 可以覆盖或降低该先验分。
 
 当前实现：Phase 0 的 `.gitignore`、`after-tool` 的 `turnId`/`step`、每工具
 extractor 和测试基线已完成；Phase 1 的 `.dsh` 写入已完成；Phase 2 的检索和
-`memory/retrieve` trace 已完成，但 TUI `/memory` 尚未实现。Hint、`before-tool`、
-Router、schema migration 和 `.dsh.bak` 备份仍未实现。
+`memory/retrieve` trace 已完成，但 TUI `/memory` 尚未实现；Phase 3 的 Hook
+返回值和 Hint 注入已完成（默认关闭，`memory/hint` trace，最多 3 条、1,000
+字符，按 turnId 去重）。`before-tool`、Router、schema migration 和 `.dsh.bak`
+备份仍未实现。
 
 ## 22. 验收标准
 

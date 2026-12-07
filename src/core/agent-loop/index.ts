@@ -3,7 +3,7 @@ import type { ToolExecutionResult, ToolRegistry } from "../agent";
 import type { LlmProvider } from "../llm";
 import type { ChatMessage, TokenUsage, ToolCall, TurnTokenUsage } from "../llm/types";
 import { PluginRegistry } from "../plugins/providers/deepseek";
-import type { AgentPlugin } from "../plugins/providers/deepseek";
+import type { AgentHookResult, AgentPlugin } from "../plugins/providers/deepseek";
 import { SessionLog } from "../session";
 import type { SessionRecord } from "../session/types";
 
@@ -168,7 +168,12 @@ export class AgentLoop {
 
       for (let step = 1; step <= this.maxSteps; step += 1) {
         if (signal.aborted) throw new Error("agent run cancelled");
-        await plugins.emit("before-step", { step, messages });
+        const hookResults = await plugins.emit("before-step", {
+          step,
+          turnId,
+          messages
+        });
+        this.applySystemGuidance(messages, hookResults);
 
         const response = await this.provider.complete({
           messages,
@@ -271,6 +276,27 @@ export class AgentLoop {
     } finally {
       await plugins.dispose();
     }
+  }
+
+  private applySystemGuidance(
+    messages: ChatMessage[],
+    results: readonly AgentHookResult[]
+  ): void {
+    const system = messages[0];
+    if (system?.role !== "system") return;
+    const additions: string[] = [];
+    for (const result of results) {
+      const text = result.systemAppend?.trim();
+      if (!text || system.content.includes(text) || additions.includes(text)) {
+        continue;
+      }
+      additions.push(text);
+    }
+    if (additions.length === 0) return;
+    messages[0] = {
+      role: "system",
+      content: `${system.content}\n\n${additions.join("\n\n")}`
+    };
   }
 
   private async executeCall(

@@ -300,6 +300,68 @@ test("plugins can register tools and observe lifecycle hooks", async () => {
   }
 });
 
+test("before-step guidance is appended to the system prompt once per turn", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-hint-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    const provider: LlmProvider = {
+      name: "hint",
+      async complete(request) {
+        requests.push({
+          ...request,
+          messages: request.messages.map((message) => ({ ...message }))
+        });
+        if (requests.length === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: "call-1", name: "echo", arguments: { text: "hello" } }
+            ]
+          };
+        }
+        return { content: "finished", toolCalls: [] };
+      }
+    };
+    const plugin: AgentPlugin = {
+      name: "hint-plugin",
+      setup(context) {
+        context.on("before-step", () => ({
+          systemAppend: "历史经验：优先使用 web_search。"
+        }));
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      plugins: [plugin],
+      maxSteps: 3,
+      sessionDirectory: directory
+    }).run("run echo");
+
+    assert.equal(result.output, "finished");
+    assert.equal(requests.length, 2);
+    for (const request of requests) {
+      assert.match(request.messages[0]!.content, /历史经验/);
+      assert.equal(
+        request.messages[0]!.content.split("历史经验：优先使用 web_search。")
+          .length - 1,
+        1
+      );
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("unknown tools are returned as error results instead of crashing", async () => {
   const tools = new ToolRegistry();
   const result = await tools.execute(

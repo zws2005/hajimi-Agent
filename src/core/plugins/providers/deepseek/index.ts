@@ -5,6 +5,7 @@ import type { SessionLog } from "../../../session";
 export interface AgentHookMap {
   "before-step": {
     step: number;
+    turnId: string;
     messages: readonly ChatMessage[];
   };
   "after-tool": {
@@ -21,9 +22,15 @@ export interface AgentHookMap {
 
 export type AgentHookName = keyof AgentHookMap;
 
+/** Optional hook output consumed by the AgentLoop. */
+export interface AgentHookResult {
+  /** Text appended to the system prompt before the next model call. */
+  systemAppend?: string;
+}
+
 export type AgentHook<K extends AgentHookName> = (
   payload: AgentHookMap[K]
-) => void | Promise<void>;
+) => void | AgentHookResult | Promise<void | AgentHookResult>;
 
 export interface PluginContext {
   readonly session: SessionLog;
