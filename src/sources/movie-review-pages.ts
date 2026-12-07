@@ -169,8 +169,8 @@ export function createMovieReviewPageSource(
         malformedRows: items.length === 0 ? 1 : 0
       };
     },
-    serialize(items) {
-      return commentsToCsv(items);
+    serialize(items, options) {
+      return commentsToCsv(items, options);
     }
   };
 }

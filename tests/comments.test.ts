@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { commentsToCsv } from "../src/comments/comment-csv";
+import type { CommentRecord } from "../src/comments/comment-types";
 import {
   parseDouyinCommentPayload,
   parseJdCommentDom,
@@ -130,6 +131,31 @@ test("neutralizes CSV formula prefixes in text fields", () => {
   assert.match(csv, /"'=HYPERLINK\(""http:\/\/evil""\)"/);
   assert.match(csv, /,'@SUM\(1\),/);
   assert.match(csv, /,-1,/);
+});
+
+test("compact CSV omits the extra_json column", () => {
+  const record: CommentRecord = {
+    source: "douyin-video",
+    itemId: "dy-1",
+    itemUrl: "https://www.douyin.com/video/1",
+    itemTitle: "测试视频",
+    commentId: "c-1",
+    author: "用户",
+    content: "评论内容",
+    rating: null,
+    createdAt: "",
+    location: "",
+    likes: 1,
+    replyCount: null,
+    images: [],
+    extraJson: '{"raw":"payload"}',
+    fetchedAt: ""
+  };
+  const full = commentsToCsv([record]);
+  const compact = commentsToCsv([record], { compact: true });
+  assert.match(full, /extra_json/);
+  assert.doesNotMatch(compact, /extra_json/);
+  assert.match(compact, /用户,评论内容/);
 });
 
 test("routes supported content sites to specialized adapters", () => {

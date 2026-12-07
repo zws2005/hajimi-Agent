@@ -28,6 +28,7 @@ npm start
 - 直接输入自然语言任务：使用 `research` Preset 启动 Agent，模型从 `.env` 自动选择。
 - `/crawl [网址]`：抓取一个网址；不传网址时下一条输入会被作为网址。
 - `/crawl <网址> --pages 5`：指定评论加载批次数。
+- `/crawl <网址> --compact`：评论 CSV 省略 `extra_json` 大字段。
 - `/web-fetch <网址>`：只读获取网页正文，不生成采集结果。
 - `/web-fetch <网址> --max-chars 8000`：控制正文长度。
 - `/sites`：查看评论和通用网页适配器。

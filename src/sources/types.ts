@@ -24,6 +24,10 @@ export interface SourceCollectionResult<T> {
   finalUrl?: string;
 }
 
+export interface CrawlSerializeOptions {
+  compact?: boolean;
+}
+
 /**
  * A crawl source owns everything site-specific:
  * pagination, HTML parsing, page size, and output serialization.
@@ -41,5 +45,5 @@ export interface CrawlSource<T> {
   ) => Promise<SourceCollectionResult<T>>;
   buildPageUrl(pageIndex: number, pageSize?: number): string;
   parsePage(html: string, pageStart: number, context?: ParsePageContext): ParsedPage<T>;
-  serialize(items: readonly T[]): string;
+  serialize(items: readonly T[], options?: CrawlSerializeOptions): string;
 }

@@ -10,10 +10,20 @@ function serializeValue(value: unknown): string {
   return text;
 }
 
-export function commentsToCsv(items: readonly CommentRecord[]): string {
-  const header = COMMENT_FIELDS.map(({ header: name }) => name).join(",");
+export interface CommentCsvOptions {
+  compact?: boolean;
+}
+
+export function commentsToCsv(
+  items: readonly CommentRecord[],
+  options: CommentCsvOptions = {}
+): string {
+  const fields = options.compact
+    ? COMMENT_FIELDS.filter(({ key }) => key !== "extraJson")
+    : COMMENT_FIELDS;
+  const header = fields.map(({ header: name }) => name).join(",");
   const lines = items.map((item) =>
-    COMMENT_FIELDS.map(({ key }) => csvEscape(serializeValue(item[key]))).join(",")
+    fields.map(({ key }) => csvEscape(serializeValue(item[key]))).join(",")
   );
   return `\ufeff${[header, ...lines].join("\n")}\n`;
 }

@@ -8,6 +8,7 @@ interface CliOptions {
   pageSize?: number;
   delayMs?: number;
   outputPath?: string;
+  compact: boolean;
   help: boolean;
 }
 
@@ -23,6 +24,7 @@ const HELP = `哈吉米-Agent 多站点网页采集器
   --pages <n>                       评论加载页数/批次数，默认由适配器决定
   --page-size <n>                   每页条目数，默认由适配器决定
   --delay-ms <n>                    页面/滚动批次等待毫秒数，默认 1500
+  --compact                         评论 CSV 省略 extra_json 大字段
   -h, --help                       显示帮助
 
 示例:
@@ -49,7 +51,11 @@ function parseCliOptions(args: string[]): CliOptions {
     const argument = args[index];
     if (!argument) continue;
     if (argument === "--help" || argument === "-h") {
-      return { help: true };
+      return { help: true, compact: false };
+    }
+    if (argument === "--compact") {
+      values.set("compact", "true");
+      continue;
     }
     if (!argument.startsWith("--")) {
       positional.push(argument);
@@ -90,6 +96,7 @@ function parseCliOptions(args: string[]): CliOptions {
     outputPath: values.has("output")
       ? path.resolve(values.get("output") as string)
       : undefined,
+    compact: values.has("compact"),
     help: false
   };
 }
@@ -116,7 +123,8 @@ async function main(): Promise<void> {
       pages: options.pages,
       pageSize: options.pageSize,
       delayMs: options.delayMs,
-      outputPath: options.outputPath
+      outputPath: options.outputPath,
+      compact: options.compact
     });
     console.log("[哈吉米-Agent] 抓取完成");
     console.log(`来源类型: ${result.kind}`);

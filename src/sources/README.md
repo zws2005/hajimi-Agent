@@ -12,7 +12,7 @@ export interface CrawlSource<T> {
   readonly defaultFileName?: string;
   buildPageUrl(pageIndex: number, pageSize?: number): string;
   parsePage(html: string, pageStart: number, context?: ParsePageContext): ParsedPage<T>;
-  serialize(items: readonly T[]): string;
+  serialize(items: readonly T[], options?: CrawlSerializeOptions): string;
 }
 ```
 
@@ -42,7 +42,8 @@ export interface CrawlSource<T> {
 - `movie-review-pages.ts`：解析电影评论页面中的 JSON-LD `Review` 与常见评论 DOM。
 
 `CrawlSource<T>` 可选 `collect()` 用于动态页面或非 HTML 分页；普通来源继续使用
-`buildPageUrl()` + `parsePage()`。
+`buildPageUrl()` + `parsePage()`。`serialize()` 接收可选的 `compact` 选项，
+评论适配器会据此省略 `extra_json` 大字段。
 
 单网址入口是 `crawlUrl(rawUrl)`。它只抓取一个网址，并让来源注册表处理适配器选择。
 

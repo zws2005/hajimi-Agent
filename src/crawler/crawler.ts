@@ -16,6 +16,7 @@ export interface CrawlOptions {
   pageSize?: number;
   delayMs?: number;
   outputPath?: string;
+  compact?: boolean;
   onProgress?: (message: string) => void;
   signal?: AbortSignal;
 }
@@ -71,11 +72,12 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 async function writeCrawlOutput<T>(
   source: CrawlSource<T>,
   items: readonly T[],
-  outputPath: string
+  outputPath: string,
+  compact: boolean
 ): Promise<void> {
   await mkdir(path.dirname(outputPath), { recursive: true });
   const temporaryPath = `${outputPath}.tmp`;
-  await writeFile(temporaryPath, source.serialize(items), "utf8");
+  await writeFile(temporaryPath, source.serialize(items, { compact }), "utf8");
   await rename(temporaryPath, outputPath);
 }
 
@@ -125,7 +127,12 @@ export async function crawlSource<T>(
         `No rows found by source "${source.name}"; the page may be blocked, require login, or its layout changed`
       );
     }
-    await writeCrawlOutput(source, collected.items, outputPath);
+    await writeCrawlOutput(
+      source,
+      collected.items,
+      outputPath,
+      options.compact === true
+    );
     report(options, `[crawl] wrote ${collected.items.length} rows to ${outputPath}`);
     return {
       items: collected.items,
@@ -186,7 +193,12 @@ export async function crawlSource<T>(
   }
 
   throwIfAborted(options.signal);
-  await writeCrawlOutput(source, items, outputPath);
+  await writeCrawlOutput(
+    source,
+    items,
+    outputPath,
+    options.compact === true
+  );
 
   report(
     options,

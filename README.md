@@ -68,6 +68,7 @@ npm start
 直接粘贴网址       自动采集
 /crawl <网址>      指定网址采集
 /crawl <网址> --pages 5
+/crawl <网址> --compact  评论 CSV 省略 extra_json
 /web-fetch <网址>  只读读取网页正文
 /web-fetch <网址> --max-chars 8000  限制返回正文长度
 /sites             查看内置内容适配器
@@ -132,6 +133,9 @@ npm run crawl -- https://item.jd.com/100012043978.html --pages 5
 # 抖音视频评论
 npm run crawl -- https://www.douyin.com/video/<视频ID> --pages 3
 
+# 评论 CSV 省略 extra_json，只保留常用列
+npm run crawl -- https://www.douyin.com/video/<视频ID> --compact
+
 # 电影评论页
 npm run crawl -- https://letterboxd.com/film/example/reviews/
 
@@ -147,6 +151,7 @@ npm run web-fetch -- https://example.com/article --max-chars 8000 --json
 --pages <n>        评论加载页数或批次数
 --page-size <n>    每页条目数
 --delay-ms <n>     页面或滚动批次等待时间
+--compact          评论 CSV 省略 extra_json 大字段
 ```
 
 不指定输出路径时，结果保存在：
@@ -240,6 +245,8 @@ JSON 记录包含：
 - `likes` / `reply_count` / `images`
 - `extra_json` / `fetched_at`
 
+加 `--compact` 时省略 `extra_json`，其余列不变，便于直接查看评论。
+
 动态评论使用系统 Chromium 读取正常页面中已经加载的评论响应，不实现或破解站点签名算法。
 
 ## 登录状态
@@ -327,6 +334,7 @@ npm test
 - 通用网页提取与 URL 注册
 - 京东评论 JSONP 和 DOM 解析
 - 抖音评论解析
+- 评论 CSV 紧凑输出（`--compact` 省略 `extra_json`）
 - 电影评论 JSON-LD 解析
 - Agent Loop、ToolRegistry、Provider 和 Session
 - 工具经验写入、脱敏、损坏文件与写失败隔离

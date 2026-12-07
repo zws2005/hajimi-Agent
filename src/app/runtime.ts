@@ -276,7 +276,12 @@ export class AppRuntime {
   async crawlUrl(
     url: string,
     onProgress?: (message: string) => void,
-    options: { pages?: number; pageSize?: number; delayMs?: number } = {},
+    options: {
+      pages?: number;
+      pageSize?: number;
+      delayMs?: number;
+      compact?: boolean;
+    } = {},
     signal?: AbortSignal
   ): Promise<UrlCrawlResult> {
     await this.trace.record("crawl/start", { url, ...options });

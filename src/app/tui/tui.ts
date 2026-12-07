@@ -10,6 +10,7 @@ const HELP = [
   "/help              显示帮助",
   "/crawl [网址]      抓取网页、商品评论、视频评论或电影评论",
   "/crawl 网址 --pages 5  指定评论加载批次数",
+  "/crawl 网址 --compact  评论 CSV 省略 extra_json",
   "/web-fetch <网址>   只读获取网页正文，不生成采集结果",
   "/web-fetch 网址 --max-chars 8000",
   "/sites             查看内置内容适配器",
@@ -1211,14 +1212,18 @@ export class Tui {
       const url = extractUrl(argument);
       const pagesMatch = argument.match(/--pages(?:=|\s+)(\d+)/);
       const pages = pagesMatch ? Number(pagesMatch[1]) : undefined;
-      const withoutFlags = argument.replace(/--pages(?:=|\s+)\d+/g, "").trim();
+      const compact = /(?:^|\s)--compact(?:\s|$)/.test(argument);
+      const withoutFlags = argument
+        .replace(/--pages(?:=|\s+)\d+/g, "")
+        .replace(/(?:^|\s)--compact(?=\s|$)/g, "")
+        .trim();
       if (!argument || !withoutFlags) {
         this.awaitingUrl = true;
         this.print("请粘贴要抓取的 HTTP/HTTPS 网址。");
       } else if (!url) {
         this.print(`网址格式无效: ${argument}`);
       } else {
-        await this.runUrlCrawl(url, pages);
+        await this.runUrlCrawl(url, pages, compact);
         return;
       }
       this.prompt();
@@ -1480,14 +1485,18 @@ export class Tui {
     this.print(separator());
   }
 
-  private async runUrlCrawl(url: string, pages?: number): Promise<void> {
+  private async runUrlCrawl(
+    url: string,
+    pages?: number,
+    compact = false
+  ): Promise<void> {
     this.beginOperation(`抓取网址 ${url}`);
     this.lastProcess = [];
     try {
       const result = await this.runtime.crawlUrl(
         url,
         (progress) => this.recordProcess(progress),
-        { pages },
+        { pages, compact },
         this.operationAbort?.signal
       );
       this.printProcessSummary();

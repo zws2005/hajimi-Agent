@@ -258,8 +258,8 @@ export function createJdProductCommentSource(
         finalUrl: captured.finalUrl
       };
     },
-    serialize(items) {
-      return commentsToCsv(items);
+    serialize(items, options) {
+      return commentsToCsv(items, options);
     }
   };
 }
