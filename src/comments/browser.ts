@@ -14,6 +14,7 @@ export interface BrowserCaptureOptions {
   cookie?: string;
   storageState?: string;
   mobile?: boolean;
+  waitForResponseMs?: number;
   onProgress?: (message: string) => void;
   signal?: AbortSignal;
   prepare?: (page: Page, pageIndex: number) => Promise<void>;
@@ -94,6 +95,21 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+async function waitForCapturedResponse(
+  responses: readonly BrowserResponseCapture[],
+  pending: Set<Promise<void>>,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (responses.length === 0 && Date.now() < deadline) {
+    await sleep(Math.min(250, Math.max(1, deadline - Date.now())), signal);
+    if (pending.size > 0) {
+      await Promise.allSettled([...pending]);
+    }
+  }
+}
+
 export async function captureBrowserResponses(
   options: BrowserCaptureOptions
 ): Promise<BrowserCaptureResult> {
@@ -169,6 +185,17 @@ export async function captureBrowserResponses(
         await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       }
       await sleep(Math.max(500, options.delayMs), signal);
+    }
+    if (options.waitForResponseMs && responses.length === 0) {
+      options.onProgress?.(
+        `[browser] 等待评论接口返回，最多 ${Math.round(options.waitForResponseMs / 1000)} 秒`
+      );
+      await waitForCapturedResponse(
+        responses,
+        pending,
+        options.waitForResponseMs,
+        signal
+      );
     }
     await Promise.allSettled([...pending]);
     if (signal?.aborted) throw new Error("browser capture cancelled");

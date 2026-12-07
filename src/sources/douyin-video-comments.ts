@@ -139,6 +139,7 @@ export function createDouyinVideoCommentSource(
         cookie,
         storageState: process.env.DOUYIN_STORAGE_STATE,
         mobile: false,
+        waitForResponseMs: 30_000,
         onProgress: options.onProgress,
         signal: options.signal,
         prepare: async (page) => {
