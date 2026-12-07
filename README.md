@@ -57,7 +57,7 @@ Web Fetch 采用与 Web Search 一致的 `types / provider / service / plugin` �
 ## 安装与启动
 
 ```bash
-cd 数据爬虫/哈吉米-Agent
+cd 哈吉米-Agent
 npm install
 npm start
 ```
