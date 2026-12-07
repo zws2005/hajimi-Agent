@@ -22,7 +22,9 @@ export class BingSearchProvider implements SearchProvider {
       headers: {
         "User-Agent":
           "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.7"
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.7",
+        // Node 18's fetch returns an empty body for Bing's Brotli response.
+        "Accept-Encoding": "gzip"
       },
       signal: options.signal
     });
