@@ -33,6 +33,8 @@ npm start
 - `/sites`：查看评论和通用网页适配器。
 - `/history`：列出最近 20 个 Agent 会话。
 - `/history <编号>`：加载指定会话；`/history latest` 加载最近一次。
+- `/memory`：只读查看工具经验统计。
+- `/memory <工具名>`：查看指定工具的条目；`--all` 显示全部（默认 20 条）。
 - `/provider`：打开 Provider 选择列表，用上下键或鼠标点击某行切换。
 - `/provider deepseek`：直接指定 Provider（`auto`/`bailian`/`deepseek`/`demo`）。
 - `/details`：切换输出过程展开/收起。

@@ -7,6 +7,7 @@ import { ToolMemoryStore } from "./store";
 import {
   TOOL_NAME_PATTERN,
   type ToolExperienceMemoryOptions,
+  type ToolMemorySnapshot,
   type ToolMemoryTraceHandler
 } from "./types";
 import { errorMessage } from "./utils";
@@ -25,9 +26,12 @@ export type {
   ToolMemoryMetrics,
   ToolMemoryOutcome,
   ToolMemoryProvenance,
+  ToolMemorySnapshot,
+  ToolMemoryToolSummary,
   ToolMemoryTraceHandler
 } from "./types";
 export { ToolMemoryStore } from "./store";
+export { sanitizeLesson } from "./extract";
 
 const DEFAULT_STATE_DIRECTORY = path.resolve(
   __dirname,
@@ -43,9 +47,27 @@ function envEnabled(value: string | undefined, fallback: boolean): boolean {
   );
 }
 
-function defaultStateDirectory(): string {
+export function defaultToolMemoryStateDirectory(): string {
   const configured = process.env.HAJIMI_AGENT_STATE_DIR?.trim();
   return configured ? path.resolve(configured) : DEFAULT_STATE_DIRECTORY;
+}
+
+export async function readToolMemorySnapshot(
+  options: {
+    stateDirectory?: string;
+    now?: () => Date;
+    onTrace?: ToolMemoryTraceHandler;
+  } = {}
+): Promise<ToolMemorySnapshot> {
+  const store = new ToolMemoryStore({
+    stateDirectory:
+      options.stateDirectory ?? defaultToolMemoryStateDirectory(),
+    now: options.now ?? (() => new Date()),
+    readOnly: true,
+    onTrace: options.onTrace
+  });
+  await store.load();
+  return { directory: store.directory, tools: store.snapshot() };
 }
 
 function latestUserText(messages: readonly ChatMessage[]): string {
@@ -68,7 +90,8 @@ export function createToolExperienceMemoryPlugin(
   const readOnly =
     options.readOnly ??
     envEnabled(process.env.HAJIMI_AGENT_MEMORY_READONLY, false);
-  const stateDirectory = options.stateDirectory ?? defaultStateDirectory();
+  const stateDirectory =
+    options.stateDirectory ?? defaultToolMemoryStateDirectory();
   const now = options.now ?? (() => new Date());
   const onTrace = options.onTrace;
   let store: ToolMemoryStore | undefined;

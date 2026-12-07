@@ -29,6 +29,7 @@ import type {
   ToolMemoryHit,
   ToolMemoryMetrics,
   ToolMemoryProvenance,
+  ToolMemoryToolSummary,
   ToolMemoryTraceHandler
 } from "./types";
 import {
@@ -372,6 +373,22 @@ export class ToolMemoryStore {
       maxPerTool,
       this.now().getTime()
     );
+  }
+
+  /** Snapshot for local inspection; never writes or compacts. */
+  snapshot(): ToolMemoryToolSummary[] {
+    return [...this.documents.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([tool, state]) => ({
+        tool,
+        createdAt: state.document.createdAt,
+        updatedAt: state.document.updatedAt,
+        entries: state.document.entries.map((entry) => ({ ...entry }))
+      }));
+  }
+
+  get directory(): string {
+    return this.toolsDirectory;
   }
 
   flush(): Promise<void> {

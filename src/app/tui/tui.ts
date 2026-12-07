@@ -3,6 +3,7 @@ import { PassThrough } from "node:stream";
 import { sanitizeTerminalText } from "../../utils/normalize";
 import type { AppRuntime, SessionSummary } from "../runtime";
 import type { ChatMessage, TurnTokenUsage } from "../../core/llm";
+import { formatToolMemorySnapshot } from "./memory-format";
 import { LOGO_ROWS, LOGO_WIDTH } from "./logo";
 
 const HELP = [
@@ -14,6 +15,8 @@ const HELP = [
   "/sites             查看内置内容适配器",
   "/history           查看最近 Agent 会话",
   "/history <编号>    加载指定历史会话，latest 为最近一次",
+  "/memory            查看工具经验（只读）",
+  "/memory <工具名>   查看指定工具经验，--all 显示全部",
   "/provider [名称]   打开 Provider 选择列表，或直接指定名称",
   "/details [on|off|show] 展开、收起或重放输出过程（默认展开）",
   "/fold [on|off|编号] 收起或展开任务以及 web-search / web-fetch 输出块",
@@ -30,8 +33,8 @@ const HELP = [
 ];
 
 const COMMANDS = new Set([
-  "/help", "/crawl", "/web-fetch", "/sites", "/history", "/provider", "/details", "/fold", "/search",
-  "/trace", "/session", "/new", "/clear", "/quit"
+  "/help", "/crawl", "/web-fetch", "/sites", "/history", "/memory", "/provider",
+  "/details", "/fold", "/search", "/trace", "/session", "/new", "/clear", "/quit"
 ]);
 
 const ANSI = {
@@ -1190,6 +1193,11 @@ export class Tui {
       this.prompt();
       return;
     }
+    if (command === "/memory") {
+      await this.runMemory(argument);
+      this.prompt();
+      return;
+    }
     if (command === "/search") {
       if (!argument) {
         this.print("用法: /search <关键词>");
@@ -1398,6 +1406,28 @@ export class Tui {
     }
     this.print(`文件: ${latest.file}`);
     this.printBlock(latest.lines.join("\n"));
+  }
+
+  private async runMemory(argument: string): Promise<void> {
+    const parts = argument.split(/\s+/).filter(Boolean);
+    const filter = parts.find((part) => !part.startsWith("--")) ?? "";
+    try {
+      const snapshot = await this.runtime.toolMemorySnapshot();
+      this.print(
+        formatToolMemorySnapshot(snapshot, filter, {
+          all: parts.includes("--all")
+        }).join("\n")
+      );
+    } catch (error) {
+      this.print(
+        styled(
+          `[记忆] 读取失败: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          STYLE.error
+        )
+      );
+    }
   }
 
   private async runHistory(argument: string): Promise<void> {

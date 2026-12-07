@@ -11,10 +11,12 @@ import {
 import type { SessionRecord } from "../core/session/types";
 import { WebSearchService, type SearchResponse } from "../core/websearch";
 import { crawlUrl as crawlUrlTask, type UrlCrawlResult } from "../crawler";
+import { WebFetchService, type WebFetchResult } from "../core/web-fetch";
 import {
-  WebFetchService,
-  type WebFetchResult
-} from "../core/web-fetch";
+  defaultToolMemoryStateDirectory,
+  readToolMemorySnapshot,
+  type ToolMemorySnapshot
+} from "../core/plugins/tool-experience-memory";
 import { loadConfig, type AppConfig } from "./config";
 import { createAppPresetRegistry } from "./presets";
 import { TraceWriter } from "./trace";
@@ -155,7 +157,7 @@ export class AppRuntime {
     const preset = createAppPresetRegistry({
       webSearchService: this.webSearch,
       webFetchService: this.webFetchService,
-      memoryStateDirectory: this.config.dataDir,
+      memoryStateDirectory: defaultToolMemoryStateDirectory(),
       onWebSearchTrace: (type, data) => {
         void this.trace.record(type, data);
       },
@@ -343,6 +345,12 @@ export class AppRuntime {
 
   async latestTrace(limit = 20): Promise<{ file: string; lines: string[] } | null> {
     return this.trace.latestPreview(limit);
+  }
+
+  async toolMemorySnapshot(): Promise<ToolMemorySnapshot> {
+    return readToolMemorySnapshot({
+      stateDirectory: defaultToolMemoryStateDirectory()
+    });
   }
 
   async listSessions(limit = 20): Promise<SessionSummary[]> {

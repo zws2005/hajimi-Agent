@@ -56,6 +56,18 @@ export interface ToolMemoryHit {
   score: number;
 }
 
+export interface ToolMemoryToolSummary {
+  tool: string;
+  createdAt: string;
+  updatedAt: string;
+  entries: ToolMemoryEntry[];
+}
+
+export interface ToolMemorySnapshot {
+  directory: string;
+  tools: ToolMemoryToolSummary[];
+}
+
 export type ToolMemoryTraceHandler = (
   type: string,
   data?: Record<string, unknown>

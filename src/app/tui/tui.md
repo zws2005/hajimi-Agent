@@ -23,11 +23,12 @@ src/app/
 ├── runtime.ts    # Agent、Web Search、采集和 Trace
 ├── trace.ts      # JSONL 运行追踪
 └── tui/
-    ├── index.ts  # 导出 Tui
-    ├── logo.ts   # 顶部吉祥物哈吉米图标（真彩色半块像素）
-    ├── tui.ts    # 聊天界面与键盘状态机
-    ├── README.md # 使用说明
-    └── tui.md    # 当前模块说明
+    ├── index.ts         # 导出 Tui
+    ├── logo.ts          # 顶部吉祥物哈吉米图标（真彩色半块像素）
+    ├── memory-format.ts # `/memory` 只读经验列表格式化
+    ├── tui.ts           # 聊天界面与键盘状态机
+    ├── README.md        # 使用说明
+    └── tui.md           # 当前模块说明
 ```
 
 ## 3. 依赖关系
@@ -97,6 +98,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 | `/sites` | 显示普通网页和评论来源适配器 |
 | `/history` | 列出最近 Agent 会话 |
 | `/history <编号\|latest>` | 加载历史会话 |
+| `/memory [工具名] [--all]` | 只读查看工具经验统计或指定工具的条目 |
 | `/provider [auto\|bailian\|deepseek\|demo]` | 打开 Provider 选择列表，或直接指定 |
 | `/details [on\|off\|show]` | 切换过程显示或重放最近一次过程 |
 | `/fold [on\|off\|编号]` | 收起或展开任务以及 `/search`、`/web-fetch` 的输出块，也可点击标题行 |

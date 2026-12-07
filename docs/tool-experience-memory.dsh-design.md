@@ -4,7 +4,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | Phase 0/1/2/3/4/5/6 已实现（模块化插件）；TUI `/memory`、Router 未实现；2026-12-07 完成归因闭环、压缩、schema 迁移与只读经验包 |
+| 状态 | Phase 0/1/2/3/4/5/6 已实现（模块化插件）；TUI `/memory` 已实现；Router 未实现；2026-12-07 完成归因闭环、压缩、schema 迁移、只读经验包与 TUI 查看 |
 | 目标 | 为每个工具沉淀可检索、可解释、可迁移的经验，并影响后续工具调用 |
 | 实现形态 | Agent Plugin，不增加命令行工具 |
 | 存储形态 | 每个工具一个 `.dsh` 文件 |
@@ -845,14 +845,15 @@ Memory 为 Router 提供先验分，Router 可以覆盖或降低该先验分。
 
 当前实现：Phase 0 的 `.gitignore`、`after-tool` 的 `turnId`/`step`、每工具
 extractor 和测试基线已完成；Phase 1 的 `.dsh` 写入已完成；Phase 2 的检索和
-`memory/retrieve` trace 已完成，但 TUI `/memory` 尚未实现；Phase 3 的 Hook
+`memory/retrieve` trace 已完成，TUI `/memory` 已提供只读统计与条目查看
+（默认每工具 20 条，`--all` 显示全部，不创建 `.salt`、不写文件）；Phase 3 的 Hook
 返回值和 Hint 注入已完成（默认关闭，`memory/hint` trace，最多 3 条、1,000
 字符，按 turnId 去重）；Phase 4 的 `before-tool` Hook、`ToolContext.memoryAdvice`
 和确定性只读建议已完成（匹配工具且 `observations >= 3`，`memory/advice` trace，
 不含 Provider 建议）；Phase 5 的 `after-turn` 归因、置信度/过期更新、压缩、
 冲突合并和失败经验保留已完成；Phase 6 的 `HAJIMI_AGENT_STATE_DIR`、schema
 迁移、`.dsh.bak` 和只读经验包（`HAJIMI_AGENT_MEMORY_READONLY=1`）已完成。
-Router 和 TUI `/memory` 仍未实现；插件不会上传或共享用户经验。
+Router 仍未实现；插件不会上传或共享用户经验。
 
 ## 22. 验收标准
 
@@ -910,6 +911,6 @@ Router 和 TUI `/memory` 仍未实现；插件不会上传或共享用户经验�
 4. 多进程：v1 假设单进程写入；多进程写入列入后续，用 lockfile 解决。
 5. Hint 默认：关闭，显式设置 `HAJIMI_AGENT_MEMORY_HINTS=1` 开启。
 6. 失败经验保留：默认 60 天，可由配置覆盖。
-7. `/memory` 入口：v1 暂未提供；后续由 TUI 或 Agent Plugin 内部只读查看，不新增独立 CLI。
+7. `/memory` 入口：v1 提供 TUI `/memory` 只读查看（未指定工具时显示统计，指定工具时显示条目，`--all` 展示全部）；不新增独立 CLI。
 
 即使后续增加查询入口，也不应把它做成独立 CLI 工具；应由 TUI 或 Agent Plugin 内部读取。
