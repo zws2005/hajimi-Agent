@@ -174,6 +174,13 @@ export function createJdProductCommentSource(
         options.onProgress?.(
           "[jd] 未设置 JD_COOKIE，将先尝试公开页面；若触发登录/风控，请配置 Cookie"
         );
+      } else if (
+        !cookie.includes("pt_key=") ||
+        !cookie.includes("pt_pin=")
+      ) {
+        options.onProgress?.(
+          "[jd] JD_COOKIE 缺少 pt_key 或 pt_pin，通常表示没有复制到 HttpOnly 登录 Cookie；请从浏览器 Network 请求头复制完整 Cookie"
+        );
       }
       const captured = await captureBrowserResponses({
         url: browserUrl,

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { loadEnvFile } from "../app/env";
 import { crawlUrl } from "../crawler";
 import { sanitizeTerminalText } from "../utils/normalize";
 
@@ -102,17 +103,16 @@ function parseCliOptions(args: string[]): CliOptions {
 }
 
 async function launchInteractive(): Promise<void> {
-  const [{ loadEnvFile }, { AppRuntime }, { Tui }] = await Promise.all([
-    import("../app/env.js"),
+  const [{ AppRuntime }, { Tui }] = await Promise.all([
     import("../app/runtime.js"),
     import("../app/tui/index.js")
   ]);
-  loadEnvFile();
   const runtime = new AppRuntime();
   await new Tui(runtime).start();
 }
 
 async function main(): Promise<void> {
+  loadEnvFile();
   const options = parseCliOptions(process.argv.slice(2));
   if (options.help) {
     console.log(HELP);
