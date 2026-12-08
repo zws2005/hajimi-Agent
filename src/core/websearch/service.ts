@@ -1,6 +1,7 @@
 import { BingSearchProvider } from "./bing";
 import { DeepSeekSearchProvider } from "./deepseek";
 import { DuckDuckGoSearchProvider } from "./duckduckgo";
+import { FirecrawlSearchProvider } from "./firecrawl";
 import { TavilySearchProvider } from "./tavily";
 import type { SearchOptions, SearchProvider, SearchResponse } from "./types";
 
@@ -19,6 +20,12 @@ export function createSearchProvider(env: NodeJS.ProcessEnv = process.env): Sear
     return new DeepSeekSearchProvider(
       env.DEEPSEEK_API_KEY,
       env.DEEPSEEK_SEARCH_ENDPOINT
+    );
+  }
+  if (forced === "firecrawl") {
+    return new FirecrawlSearchProvider(
+      env.FIRECRAWL_API_KEY,
+      env.FIRECRAWL_SEARCH_ENDPOINT
     );
   }
   if (forced === "bing") return new BingSearchProvider();

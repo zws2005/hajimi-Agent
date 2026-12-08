@@ -1,5 +1,6 @@
 import { normalizeCrawlUrl } from "../../sources";
 import { DeepSeekWebFetchProvider } from "./deepseek";
+import { FirecrawlWebFetchProvider } from "./firecrawl";
 import { HttpWebFetchProvider } from "./http";
 import { TavilyWebFetchProvider } from "./tavily";
 import type {
@@ -25,6 +26,12 @@ export function createWebFetchProvider(
     return new DeepSeekWebFetchProvider(
       env.DEEPSEEK_API_KEY,
       env.DEEPSEEK_FETCH_ENDPOINT
+    );
+  }
+  if (configured === "firecrawl") {
+    return new FirecrawlWebFetchProvider(
+      env.FIRECRAWL_API_KEY,
+      env.FIRECRAWL_FETCH_ENDPOINT
     );
   }
   throw new Error(`未知 Web Fetch Provider: ${configured}`);

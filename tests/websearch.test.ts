@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   BingSearchProvider,
   DeepSeekSearchProvider,
+  FirecrawlSearchProvider,
   TavilySearchProvider,
   WebSearchService,
   createSearchProvider
@@ -101,6 +102,63 @@ test("DeepSeek provider calls the tools search endpoint", async () => {
   assert.equal(response.results[0]?.score, 2.2);
 });
 
+test("Firecrawl provider uses bearer auth and maps search results", async () => {
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer fc-test");
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: {
+          web: [
+            {
+              title: "Firecrawl result",
+              url: "https://example.com/firecrawl",
+              description: "search snippet",
+              position: 1
+            },
+            { title: "", url: "https://example.com/skip", description: "" }
+          ]
+        }
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const response = await new FirecrawlSearchProvider(
+    "fc-test",
+    "https://api.firecrawl.dev/v2/search",
+    fakeFetch
+  ).search("蔡徐坤 微博", { limit: 5 });
+  assert.deepEqual(requestBody, { query: "蔡徐坤 微博", limit: 5 });
+  assert.equal(response.provider, "firecrawl");
+  assert.equal(response.results.length, 1);
+  assert.deepEqual(response.results[0], {
+    title: "Firecrawl result",
+    url: "https://example.com/firecrawl",
+    snippet: "search snippet"
+  });
+});
+
+test("Firecrawl provider reports API errors", async () => {
+  const fakeFetch = (async () =>
+    new Response(
+      JSON.stringify({ success: false, error: "Unauthorized" }),
+      { status: 401, headers: { "content-type": "application/json" } }
+    )) as typeof fetch;
+  await assert.rejects(
+    () =>
+      new FirecrawlSearchProvider(
+        "fc-bad",
+        "https://api.firecrawl.dev/v2/search",
+        fakeFetch
+      ).search("test"),
+    /Firecrawl search HTTP 401: Unauthorized/
+  );
+});
+
 test("search provider selection requires an explicit paid provider", () => {
   assert.equal(
     createSearchProvider({
@@ -115,6 +173,17 @@ test("search provider selection requires an explicit paid provider", () => {
       DEEPSEEK_API_KEY: "deepseek-test"
     }).name,
     "deepseek"
+  );
+  assert.equal(
+    createSearchProvider({
+      WEB_SEARCH_PROVIDER: "firecrawl",
+      FIRECRAWL_API_KEY: "fc-test"
+    }).name,
+    "firecrawl"
+  );
+  assert.equal(
+    createSearchProvider({ WEB_SEARCH_PROVIDER: "firecrawl" }).name,
+    "firecrawl"
   );
   assert.throws(
     () => createSearchProvider({ WEB_SEARCH_PROVIDER: "deepseek" }),

@@ -4,6 +4,7 @@ import {
   createWebFetchPlugin,
   createWebFetchProvider,
   DeepSeekWebFetchProvider,
+  FirecrawlWebFetchProvider,
   HttpWebFetchProvider,
   TavilyWebFetchProvider,
   WebFetchService,
@@ -104,6 +105,17 @@ test("web-fetch supports provider selection and custom providers", async () => {
       DEEPSEEK_API_KEY: "deepseek-test"
     }).name,
     "deepseek"
+  );
+  assert.equal(
+    createWebFetchProvider({
+      WEB_FETCH_PROVIDER: "firecrawl",
+      FIRECRAWL_API_KEY: "fc-test"
+    }).name,
+    "firecrawl"
+  );
+  assert.equal(
+    createWebFetchProvider({ WEB_FETCH_PROVIDER: "firecrawl" }).name,
+    "firecrawl"
   );
 
   let requestedUrl = "";
@@ -210,6 +222,89 @@ test("DeepSeek web-fetch provider maps tools/fetch content", async () => {
   assert.equal(result.title, "DeepSeek article");
   assert.match(result.content, /Markdown content/);
   assert.equal(result.contentType, "text/markdown");
+});
+
+test("Firecrawl web-fetch provider maps scrape markdown", async () => {
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer fc-test");
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: {
+          markdown: "# Firecrawl article\n\n## Section\n\nMarkdown content.",
+          metadata: {
+            title: "Firecrawl article",
+            description: "Article description",
+            language: "zh-CN",
+            sourceURL: "https://example.com/article",
+            statusCode: 200,
+            author: "Author",
+            publishedTime: "2026-11-25T00:00:00Z"
+          }
+        }
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const result = await new FirecrawlWebFetchProvider(
+    "fc-test",
+    "https://api.firecrawl.dev/v2/scrape",
+    fakeFetch
+  ).fetch("https://example.com/article", { maxChars: 20_000 });
+  assert.deepEqual(requestBody, {
+    url: "https://example.com/article",
+    formats: ["markdown"],
+    onlyMainContent: true
+  });
+  assert.equal(result.provider, "firecrawl");
+  assert.equal(result.title, "Firecrawl article");
+  assert.equal(result.description, "Article description");
+  assert.equal(result.author, "Author");
+  assert.equal(result.publishedAt, "2026-11-25T00:00:00Z");
+  assert.equal(result.language, "zh-CN");
+  assert.equal(result.status, 200);
+  assert.equal(result.contentType, "text/markdown");
+  assert.match(result.content, /Markdown content/);
+  assert.deepEqual(result.headings, ["Firecrawl article", "Section"]);
+  assert.equal(result.truncated, false);
+});
+
+test("Firecrawl web-fetch truncates and reports API errors", async () => {
+  const okFetch = (async () =>
+    new Response(
+      JSON.stringify({
+        success: true,
+        data: { markdown: `# Title\n\n${"x".repeat(5_000)}` }
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    )) as typeof fetch;
+  const truncated = await new FirecrawlWebFetchProvider(
+    "",
+    "https://api.firecrawl.dev/v2/scrape",
+    okFetch
+  ).fetch("https://example.com/long", { maxChars: 1_000 });
+  assert.equal(truncated.content.length, 1_000);
+  assert.equal(truncated.truncated, true);
+  assert.equal(truncated.contentLength, 5_009);
+
+  const errorFetch = (async () =>
+    new Response(
+      JSON.stringify({ success: false, error: "Rate limit exceeded" }),
+      { status: 429, headers: { "content-type": "application/json" } }
+    )) as typeof fetch;
+  await assert.rejects(
+    () =>
+      new FirecrawlWebFetchProvider(
+        "fc-test",
+        "https://api.firecrawl.dev/v2/scrape",
+        errorFetch
+      ).fetch("https://example.com/article"),
+    /Firecrawl scrape HTTP 429: Rate limit exceeded/
+  );
 });
 
 test("web-fetch plugin registers the web_fetch agent tool", async () => {

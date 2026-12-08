@@ -19,15 +19,18 @@ Provider：
 | `http` | `WEB_FETCH_PROVIDER=http` | 默认，复用 `fetchPage` |
 | `tavily` | `WEB_FETCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Extract |
 | `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Fetch |
+| `firecrawl` | `WEB_FETCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Scrape |
 
 ```text
 TAVILY_EXTRACT_ENDPOINT=https://api.tavily.com/extract
 DEEPSEEK_FETCH_ENDPOINT=https://api.deepseek.com/v1/tools/fetch
+FIRECRAWL_FETCH_ENDPOINT=https://api.firecrawl.dev/v2/scrape
 ```
 
 `http` 后端沿用项目的 `fetchPage`，支持 HTML、JSON 和纯文本，并返回页面
-`links` 与 `images`（最多各 50 条）。Tavily 和 DeepSeek 后端返回 Markdown；
-Tavily 会请求并映射图片链接，DeepSeek 当前不返回图片。Agent 工具：
+`links` 与 `images`（最多各 50 条）。Tavily、DeepSeek 和 Firecrawl 后端
+返回 Markdown；Tavily 会请求并映射图片链接，DeepSeek 与 Firecrawl 当前
+不返回图片。Agent 工具：
 
 ```json
 { "url": "https://example.com/article", "maxChars": 40000 }

@@ -193,6 +193,7 @@ Web Search：
 | `duckduckgo` | `WEB_SEARCH_PROVIDER=duckduckgo` | 无需 Key |
 | `tavily` | `WEB_SEARCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Search API |
 | `deepseek` | `WEB_SEARCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Search API |
+| `firecrawl` | `WEB_SEARCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Search API，中文搜索效果好 |
 
 Web Fetch：
 
@@ -201,11 +202,12 @@ Web Fetch：
 | `http` | `WEB_FETCH_PROVIDER=http` | 默认，复用项目 fetchPage |
 | `tavily` | `WEB_FETCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Extract API |
 | `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Fetch API |
+| `firecrawl` | `WEB_FETCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Scrape API，返回 Markdown |
 
-为避免配置 LLM Key 后自动产生第三方搜索费用，`tavily` 和 `deepseek`
-搜索/抓取后端需要显式设置 `WEB_SEARCH_PROVIDER` 或
-`WEB_FETCH_PROVIDER`。Tavily 与 DeepSeek 的具体计费和限速以其官方 API
-文档为准。
+为避免配置 LLM Key 后自动产生第三方搜索费用，`tavily`、`deepseek` 和
+`firecrawl` 搜索/抓取后端需要显式设置 `WEB_SEARCH_PROVIDER` 或
+`WEB_FETCH_PROVIDER`。各后端的具体计费和限速以其官方 API 文档为准。
+Firecrawl 未配置 Key 时也能以较低限速匿名调用，但建议配置 `FIRECRAWL_API_KEY`。
 
 ```bash
 # Tavily Search + Extract
@@ -217,7 +219,17 @@ export WEB_FETCH_PROVIDER=tavily
 export DEEPSEEK_API_KEY="..."
 export WEB_SEARCH_PROVIDER=deepseek
 export WEB_FETCH_PROVIDER=deepseek
+
+# Firecrawl Search + Scrape
+export FIRECRAWL_API_KEY="fc-..."
+export WEB_SEARCH_PROVIDER=firecrawl
+export WEB_FETCH_PROVIDER=firecrawl
 ```
+
+Firecrawl 免费额度约为每月 1,000 credits（一次 search 约 2 credits，
+一次 scrape 约 1 credit），抓取的是 Firecrawl 云端结果。它不能读取需要
+登录态的页面；京东、抖音、微博等登录风控站点仍请使用本地浏览器采集器或
+配置 Cookie。
 
 ## 通用网页输出
 
