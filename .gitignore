@@ -4,6 +4,7 @@ data/pages/
 data/agent-sessions/
 data/app-traces/
 data/memory/
+data/auth/
 
 .env
 .env.*

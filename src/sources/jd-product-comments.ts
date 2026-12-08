@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import * as cheerio from "cheerio";
 import { commentsToCsv } from "../comments/comment-csv";
 import type { CommentRecord } from "../comments/comment-types";
 import { captureBrowserResponses } from "../comments/browser";
+import { defaultJdStorageStatePath, hasJdAuthCookies } from "./jd-auth";
 import {
   asRecord,
   dedupeComments,
@@ -169,17 +171,27 @@ export function createJdProductCommentSource(
       throw new Error("京东评论通过浏览器收集器解析");
     },
     async collect(options) {
-      const cookie = process.env.JD_COOKIE;
-      if (!cookie) {
+      const configuredCookie = process.env.JD_COOKIE;
+      const configuredState = process.env.JD_STORAGE_STATE;
+      const cookieHasAuth = configuredCookie
+        ? hasJdAuthCookies(configuredCookie)
+        : false;
+      let storageState = configuredState;
+      if (!storageState && !cookieHasAuth) {
+        const fallbackState = defaultJdStorageStatePath();
+        if (existsSync(fallbackState)) storageState = fallbackState;
+      }
+      const cookie = storageState ? undefined : configuredCookie;
+
+      if (storageState) {
+        options.onProgress?.(`[jd] 使用登录状态: ${storageState}`);
+      } else if (!cookie) {
         options.onProgress?.(
-          "[jd] 未设置 JD_COOKIE，将先尝试公开页面；若触发登录/风控，请配置 Cookie"
+          "[jd] 未设置 JD_COOKIE 或登录状态，将先尝试公开页面；若触发登录/风控，请运行 npm run jd-login 保存登录状态"
         );
-      } else if (
-        !cookie.includes("pt_key=") ||
-        !cookie.includes("pt_pin=")
-      ) {
+      } else if (!cookieHasAuth) {
         options.onProgress?.(
-          "[jd] JD_COOKIE 缺少 pt_key 或 pt_pin，通常表示没有复制到 HttpOnly 登录 Cookie；请从浏览器 Network 请求头复制完整 Cookie"
+          "[jd] JD_COOKIE 缺少 pt_key 或 pt_pin，通常表示没有复制到 HttpOnly 登录 Cookie；请运行 npm run jd-login 保存登录状态"
         );
       }
       const captured = await captureBrowserResponses({
@@ -192,7 +204,7 @@ export function createJdProductCommentSource(
         pages: options.pages,
         delayMs: options.delayMs,
         cookie,
-        storageState: process.env.JD_STORAGE_STATE,
+        storageState,
         mobile: true,
         onProgress: options.onProgress,
         signal: options.signal,

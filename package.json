@@ -8,6 +8,7 @@
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "crawl": "npm run build && node dist/src/cli/cli.js",
+    "jd-login": "npm run build && node dist/src/cli/jd-login.js",
     "web-fetch": "npm run build && node dist/src/cli/web-fetch-cli.js",
     "agent": "npm run build && node dist/src/cli/agent-cli.js",
     "agent:demo": "npm run build && node dist/src/cli/agent-cli.js --demo",

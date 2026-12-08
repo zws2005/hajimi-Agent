@@ -130,6 +130,9 @@ npm run crawl -- https://example.com/article
 # 京东商品评论
 npm run crawl -- https://item.jd.com/100012043978.html --pages 5
 
+# 京东登录：打开可见浏览器登录一次，保存登录状态
+npm run jd-login
+
 # 抖音视频评论
 npm run crawl -- https://www.douyin.com/video/<视频ID> --pages 3
 
@@ -264,6 +267,18 @@ JSON 记录包含：
 ## 登录状态
 
 京东和抖音可能根据地区、频率和登录状态触发风控。可配置用户自己的登录状态：
+
+京东推荐用内置脚本登录，避免手动复制时漏掉 HttpOnly 的 `pt_key`/`pt_pin`：
+
+```bash
+npm run jd-login
+```
+
+脚本会打开京东登录页，检测到登录成功后保存到
+`data/auth/jd-storage-state.json`（已加入 `.gitignore`，权限 `600`），
+后续采集会自动使用，无需再配置 `JD_COOKIE`。
+
+也可以手动配置：
 
 ```bash
 export JD_COOKIE="pt_key=...; pt_pin=...;"
