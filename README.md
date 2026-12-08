@@ -277,6 +277,10 @@ export CHROMIUM_PATH="/usr/bin/chromium"
 
 登录 Cookie 只从本地环境变量读取，不写入输出文件。
 
+微博、小红书、B站、知乎、快手、豆瓣的 Cookie 已在 `.env.example` 中预留
+`*_COOKIE` 占位符，但对应采集适配器尚未接入，填入暂不生效；
+新增适配器后可沿用同样的环境变量约定。
+
 ## Agent 模型
 
 无 API Key 时使用 Demo Provider 验证 Agent Loop。配置百炼或 DeepSeek 后可使用自然语言任务：
