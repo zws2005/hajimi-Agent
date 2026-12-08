@@ -1,4 +1,13 @@
-export type CommentSource = "jd-product" | "douyin-video" | "movie-review";
+export type CommentSource =
+  | "jd-product"
+  | "douyin-video"
+  | "weibo-post"
+  | "xiaohongshu-note"
+  | "bilibili-video"
+  | "zhihu-answer"
+  | "kuaishou-video"
+  | "douban-movie"
+  | "movie-review";
 
 export interface CommentRecord {
   source: CommentSource;

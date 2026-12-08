@@ -1,11 +1,8 @@
 import path from "node:path";
-
-const JD_AUTH_COOKIE_NAMES = ["pt_key", "pt_pin"] as const;
+import { hasCookieValues } from "../auth/cookies";
 
 export function hasJdAuthCookies(cookie: string): boolean {
-  return JD_AUTH_COOKIE_NAMES.every((name) =>
-    new RegExp(`(?:^|;\\s*)${name}=[^;]`).test(cookie)
-  );
+  return hasCookieValues(cookie, ["pt_key", "pt_pin"]);
 }
 
 export function defaultJdStorageStatePath(): string {

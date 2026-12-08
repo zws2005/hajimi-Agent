@@ -2,6 +2,7 @@ import * as cheerio from "cheerio";
 import { commentsToCsv } from "../comments/comment-csv";
 import type { CommentRecord } from "../comments/comment-types";
 import { captureBrowserResponses } from "../comments/browser";
+import { ensureSiteAuth, getLoginSite } from "../auth/site-login";
 import {
   asRecord,
   dedupeComments,
@@ -125,19 +126,17 @@ export function createDouyinVideoCommentSource(
       throw new Error("抖音评论通过浏览器收集器解析");
     },
     async collect(options) {
-      const cookie = process.env.DOUYIN_COOKIE;
-      if (!cookie && !process.env.DOUYIN_STORAGE_STATE) {
-        options.onProgress?.(
-          "[douyin] 未设置登录状态；公开接口若触发风控，将无法返回评论"
-        );
-      }
+      const auth = await ensureSiteAuth(getLoginSite("douyin"), {
+        onProgress: options.onProgress,
+        signal: options.signal
+      });
       const captured = await captureBrowserResponses({
         url: rawUrl,
         responsePatterns: [/aweme\/v1\/web\/comment\/list/i],
         pages: options.pages,
         delayMs: options.delayMs,
-        cookie,
-        storageState: process.env.DOUYIN_STORAGE_STATE,
+        cookie: auth.cookie,
+        storageState: auth.storageState,
         mobile: false,
         waitForResponseMs: 30_000,
         onProgress: options.onProgress,
@@ -199,7 +198,7 @@ export function createDouyinVideoCommentSource(
           }
         }
         throw new Error(
-          `抖音评论未返回${riskMessage ? `（${riskMessage}）` : ""}。请设置 DOUYIN_COOKIE，或使用 DOUYIN_STORAGE_STATE 指向浏览器登录状态文件；不要使用过期视频或私密视频链接。`
+          `抖音评论未返回${riskMessage ? `（${riskMessage}）` : ""}。请运行 npm run login -- douyin 重新登录，或设置 DOUYIN_COOKIE / DOUYIN_STORAGE_STATE；不要使用过期视频或私密视频链接。`
         );
       }
       return {

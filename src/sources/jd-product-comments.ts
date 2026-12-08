@@ -1,9 +1,8 @@
-import { existsSync } from "node:fs";
 import * as cheerio from "cheerio";
 import { commentsToCsv } from "../comments/comment-csv";
 import type { CommentRecord } from "../comments/comment-types";
 import { captureBrowserResponses } from "../comments/browser";
-import { defaultJdStorageStatePath, hasJdAuthCookies } from "./jd-auth";
+import { ensureSiteAuth, getLoginSite } from "../auth/site-login";
 import {
   asRecord,
   dedupeComments,
@@ -171,29 +170,10 @@ export function createJdProductCommentSource(
       throw new Error("京东评论通过浏览器收集器解析");
     },
     async collect(options) {
-      const configuredCookie = process.env.JD_COOKIE;
-      const configuredState = process.env.JD_STORAGE_STATE;
-      const cookieHasAuth = configuredCookie
-        ? hasJdAuthCookies(configuredCookie)
-        : false;
-      let storageState = configuredState;
-      if (!storageState && !cookieHasAuth) {
-        const fallbackState = defaultJdStorageStatePath();
-        if (existsSync(fallbackState)) storageState = fallbackState;
-      }
-      const cookie = storageState ? undefined : configuredCookie;
-
-      if (storageState) {
-        options.onProgress?.(`[jd] 使用登录状态: ${storageState}`);
-      } else if (!cookie) {
-        options.onProgress?.(
-          "[jd] 未设置 JD_COOKIE 或登录状态，将先尝试公开页面；若触发登录/风控，请运行 npm run jd-login 保存登录状态"
-        );
-      } else if (!cookieHasAuth) {
-        options.onProgress?.(
-          "[jd] JD_COOKIE 缺少 pt_key 或 pt_pin，通常表示没有复制到 HttpOnly 登录 Cookie；请运行 npm run jd-login 保存登录状态"
-        );
-      }
+      const auth = await ensureSiteAuth(getLoginSite("jd"), {
+        onProgress: options.onProgress,
+        signal: options.signal
+      });
       const captured = await captureBrowserResponses({
         url: browserUrl,
         responsePatterns: [
@@ -203,8 +183,8 @@ export function createJdProductCommentSource(
         ],
         pages: options.pages,
         delayMs: options.delayMs,
-        cookie,
-        storageState,
+        cookie: auth.cookie,
+        storageState: auth.storageState,
         mobile: true,
         onProgress: options.onProgress,
         signal: options.signal,
@@ -264,7 +244,7 @@ export function createJdProductCommentSource(
           }
         }
         throw new Error(
-          `京东评论未加载${riskMessage ? `（${riskMessage}）` : ""}。请在 .env 中设置 JD_COOKIE，或设置 JD_STORAGE_STATE 指向登录后的 Playwright storage state 文件。`
+          `京东评论未加载${riskMessage ? `（${riskMessage}）` : ""}。请运行 npm run login -- jd 重新登录，或在 .env 中设置 JD_COOKIE / JD_STORAGE_STATE。`
         );
       }
       return {

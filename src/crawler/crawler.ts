@@ -240,6 +240,18 @@ async function collectResolvedSource(
       return crawlSource(resolved.source, options);
     case "douyin-video-comments":
       return crawlSource(resolved.source, options);
+    case "weibo-post-comments":
+      return crawlSource(resolved.source, options);
+    case "xiaohongshu-note-comments":
+      return crawlSource(resolved.source, options);
+    case "bilibili-video-comments":
+      return crawlSource(resolved.source, options);
+    case "zhihu-answer-comments":
+      return crawlSource(resolved.source, options);
+    case "kuaishou-video-comments":
+      return crawlSource(resolved.source, options);
+    case "douban-movie-comments":
+      return crawlSource(resolved.source, options);
     case "movie-review-page":
       return crawlSource(resolved.source, options);
   }

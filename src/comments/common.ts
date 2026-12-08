@@ -30,6 +30,24 @@ export function firstNumber(
   return null;
 }
 
+export function parseCount(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/,/g, "");
+  const match = text.match(/^([\d.]+)\s*(万|w|W|千|k|K)?$/);
+  if (!match) return null;
+  const unit = match[2]?.toLowerCase();
+  const multiplier =
+    unit === "万" || unit === "w"
+      ? 10_000
+      : unit === "千" || unit === "k"
+        ? 1_000
+        : 1;
+  return Math.round(Number(match[1]) * multiplier);
+}
+
 export function stringArray(value: unknown): string[] {
   if (typeof value === "string" && value.trim()) return [value.trim()];
   if (!Array.isArray(value)) return [];

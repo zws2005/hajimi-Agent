@@ -9,6 +9,8 @@
 - 普通网页：标题、摘要、作者、发布时间、正文、标题层级、链接和图片。
 - 京东商品评论：用户、内容、评分、时间、地区、点赞、回复、图片。
 - 抖音视频评论：用户、内容、时间、地区、点赞和回复。
+- 社交平台评论：微博、小红书、B站、知乎、快手；用户、内容、时间、点赞、回复和图片。
+- 豆瓣电影短评：用户、内容、评分、时间、点赞。
 - 电影评论：Letterboxd、IMDb、Rotten Tomatoes 等评论页。
 - 单网址采集：一次任务只处理一个网址，输出独立文件。
 - 只读 web-fetch：读取单个网址正文并返回终端，不生成 `data/pages/` 采集结果。
@@ -40,6 +42,12 @@ AppRuntime
         ├── GenericWebPageSource
         ├── JdProductCommentSource
         ├── DouyinVideoCommentSource
+        ├── WeiboPostCommentSource
+        ├── XiaohongshuNoteCommentSource
+        ├── BilibiliVideoCommentSource
+        ├── ZhihuAnswerCommentSource
+        ├── KuaishouVideoCommentSource
+        ├── DoubanMovieCommentSource
         └── MovieReviewPageSource
 ```
 
@@ -50,7 +58,7 @@ Web Fetch 采用与 Web Search 一致的 `types / provider / service / plugin` �
 ## 环境要求
 
 - Node.js >= 18.17
-- Chromium 或 Google Chrome（京东、抖音动态评论）
+- Chromium 或 Google Chrome（京东、抖音、微博、小红书、B站、知乎、快手动态评论）
 
 普通网页和静态评论页不需要浏览器。
 
@@ -130,11 +138,27 @@ npm run crawl -- https://example.com/article
 # 京东商品评论
 npm run crawl -- https://item.jd.com/100012043978.html --pages 5
 
-# 京东登录：打开可见浏览器登录一次，保存登录状态
-npm run jd-login
+# 提前保存登录状态（不提前运行也可以，采集时会自动弹出登录窗口）
+npm run login -- jd
+npm run login -- douyin
+npm run login -- weibo
+npm run login -- xiaohongshu
+npm run login -- bilibili
+npm run login -- zhihu
+npm run login -- kuaishou
 
 # 抖音视频评论
 npm run crawl -- https://www.douyin.com/video/<视频ID> --pages 3
+
+# 社交平台评论
+npm run crawl -- https://weibo.com/<用户ID>/<微博ID>
+npm run crawl -- https://www.xiaohongshu.com/explore/<笔记ID>
+npm run crawl -- https://www.bilibili.com/video/BV<视频ID>
+npm run crawl -- https://www.zhihu.com/question/<问题ID>/answer/<回答ID>
+npm run crawl -- https://www.kuaishou.com/short-video/<视频ID>
+
+# 豆瓣电影短评（公开页面，无需登录）
+npm run crawl -- https://movie.douban.com/subject/<电影ID>/ --pages 3
 
 # 评论 CSV 省略 extra_json，只保留常用列
 npm run crawl -- https://www.douyin.com/video/<视频ID> --compact
@@ -266,35 +290,50 @@ JSON 记录包含：
 
 ## 登录状态
 
-京东和抖音可能根据地区、频率和登录状态触发风控。可配置用户自己的登录状态：
+京东、抖音、微博、小红书、B站、知乎和快手可能根据地区、频率和登录状态触发风控。
+采集这些站点时，如果未检测到有效登录状态，程序会**自动打开可见浏览器登录窗口**；
+完成登录后自动保存登录状态并继续采集，不需要先手动运行命令。若登录后仍取不到评论，
+采集器会提示并再打开一次登录窗口重新登录、重试一次。
 
-京东推荐用内置脚本登录，避免手动复制时漏掉 HttpOnly 的 `pt_key`/`pt_pin`：
+登录状态保存在 `data/auth/<site>-storage-state.json`（已加入 `.gitignore`，
+权限 `600`），后续采集会自动使用。自动登录需要交互式终端和图形界面；
+服务器或无界面环境可用 `HAJIMI_INTERACTIVE_LOGIN=0` 关闭，并提前运行：
 
 ```bash
-npm run jd-login
+npm run login -- jd
+npm run login -- douyin
+npm run login -- weibo
+npm run login -- xiaohongshu
+npm run login -- bilibili
+npm run login -- zhihu
+npm run login -- kuaishou
 ```
-
-脚本会打开京东登录页，检测到登录成功后保存到
-`data/auth/jd-storage-state.json`（已加入 `.gitignore`，权限 `600`），
-后续采集会自动使用，无需再配置 `JD_COOKIE`。
 
 也可以手动配置：
 
 ```bash
 export JD_COOKIE="pt_key=...; pt_pin=...;"
 export DOUYIN_COOKIE="sessionid=...; ..."
+export WEIBO_COOKIE="SUB=...; ..."
+export XIAOHONGSHU_COOKIE="web_session=...; ..."
+export BILIBILI_COOKIE="SESSDATA=...; DedeUserID=...; ..."
+export ZHIHU_COOKIE="z_c0=...; ..."
+export KUAISHOU_COOKIE="userId=...; kuaishou.server.web_st=...; ..."
 
 export JD_STORAGE_STATE="/absolute/path/jd-storage-state.json"
 export DOUYIN_STORAGE_STATE="/absolute/path/douyin-storage-state.json"
+export WEIBO_STORAGE_STATE="/absolute/path/weibo-storage-state.json"
+export XIAOHONGSHU_STORAGE_STATE="/absolute/path/xiaohongshu-storage-state.json"
+export BILIBILI_STORAGE_STATE="/absolute/path/bilibili-storage-state.json"
+export ZHIHU_STORAGE_STATE="/absolute/path/zhihu-storage-state.json"
+export KUAISHOU_STORAGE_STATE="/absolute/path/kuaishou-storage-state.json"
 
 export CHROMIUM_PATH="/usr/bin/chromium"
 ```
 
 登录 Cookie 只从本地环境变量读取，不写入输出文件。
 
-微博、小红书、B站、知乎、快手、豆瓣的 Cookie 已在 `.env.example` 中预留
-`*_COOKIE` 占位符，但对应采集适配器尚未接入，填入暂不生效；
-新增适配器后可沿用同样的环境变量约定。
+豆瓣电影短评是公开静态页面，不需要登录；`DOUBAN_COOKIE` 可选，仅用于提高频率限制下的稳定性。
 
 ## Agent 模型
 
@@ -365,6 +404,8 @@ npm test
 - 通用网页提取与 URL 注册
 - 京东评论 JSONP 和 DOM 解析
 - 抖音评论解析
+- 微博、小红书、B站、知乎、快手评论解析与 URL 路由
+- 豆瓣电影短评 HTML 解析
 - 评论 CSV 紧凑输出（`--compact` 省略 `extra_json`）
 - 电影评论 JSON-LD 解析
 - Agent Loop、ToolRegistry、Provider 和 Session
