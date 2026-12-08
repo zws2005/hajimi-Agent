@@ -10,9 +10,13 @@ import { CRAWLER_AGENT_SYSTEM_PROMPT, RESEARCH_AGENT_SYSTEM_PROMPT } from "./pro
 export const crawlerPreset: AgentPreset = {
   id: "crawler",
   name: "爬虫任务",
-  description: "抓取普通网页、商品评论、视频评论和电影评论",
+  description: "描述想采集的内容即可，缺少网址时自动搜索并抓取",
   systemPrompt: CRAWLER_AGENT_SYSTEM_PROMPT,
-  plugins: [createToolExperienceMemoryPlugin(), createWebFetchPlugin()]
+  plugins: [
+    createToolExperienceMemoryPlugin(),
+    createWebSearchPlugin(),
+    createWebFetchPlugin()
+  ]
 };
 
 export const researchPreset: AgentPreset = {
@@ -43,6 +47,10 @@ export function createAppPresetRegistry(options: AppPresetOptions = {}): PresetR
       createToolExperienceMemoryPlugin({
         stateDirectory: options.memoryStateDirectory,
         onTrace: options.onToolMemoryTrace
+      }),
+      createWebSearchPlugin({
+        service: options.webSearchService,
+        onTrace: options.onWebSearchTrace
       }),
       createWebFetchPlugin({
         service: options.webFetchService,

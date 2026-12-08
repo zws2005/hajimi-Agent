@@ -21,7 +21,7 @@ export function createCrawlerTools(): ToolRegistry {
   tools.register({
     name: "crawl_url",
     description:
-      "抓取用户指定的一个 HTTP/HTTPS 网址，自动选择普通网页、京东评论、抖音评论或电影评论适配器，并写入 data/pages/。",
+      "抓取一个具体内容页的 HTTP/HTTPS 网址并写入 data/pages/。支持普通网页、京东商品评论、抖音/微博/小红书/B站/知乎/快手评论、豆瓣电影短评和电影评论页；需要登录时会自动打开浏览器登录窗口。用户没有给出网址时，先用 web_search 找到具体内容页链接再调用。",
     parameters: {
       type: "object",
       properties: {
