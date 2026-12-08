@@ -173,6 +173,16 @@ function displayWidth(value: string): number {
   );
 }
 
+// Footer content starts after the 2-column "╰─" border; only the model label
+// segment is clickable.
+export function isProviderFooterColumn(column: number, info: string): boolean {
+  const marker = info.indexOf("模型");
+  if (marker < 0) return false;
+  const start = 3 + displayWidth(info.slice(0, marker));
+  const end = 2 + displayWidth(info.trimEnd());
+  return column >= start && column <= end;
+}
+
 function truncateToWidth(value: string, width: number, ellipsis = false): string {
   if (displayWidth(value) <= width) return value;
   const target = Math.max(0, width - (ellipsis ? 1 : 0));
@@ -639,6 +649,15 @@ export class Tui {
   private inputBottom(columns: number): string {
     const prefix = "╰─";
     const suffix = "╯";
+    const info = this.footerInfo(columns);
+    const fill = Math.max(
+      0,
+      columns - displayWidth(prefix) - displayWidth(info) - displayWidth(suffix)
+    );
+    return `${ANSI.cyan}${prefix}${info}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
+  }
+
+  private footerInfo(columns: number): string {
     const details = this.detailsExpanded ? "展开" : "收起";
     const provider = this.providerSummary();
     const candidates =
@@ -651,13 +670,9 @@ export class Tui {
             ` Enter 发送 · 过程:${details} `,
             " Enter "
           ];
-    const info =
-      candidates.find((candidate) => displayWidth(candidate) + 3 <= columns) ?? " ";
-    const fill = Math.max(
-      0,
-      columns - displayWidth(prefix) - displayWidth(info) - displayWidth(suffix)
+    return (
+      candidates.find((candidate) => displayWidth(candidate) + 3 <= columns) ?? " "
     );
-    return `${ANSI.cyan}${prefix}${info}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
   }
 
   private inputLine(columns: number): {
@@ -816,7 +831,10 @@ export class Tui {
       }
       return;
     }
-    if (onButton || row === this.terminalHeight()) {
+    if (
+      onButton ||
+      isProviderFooterColumn(column, this.footerInfo(columns))
+    ) {
       if (!this.busy) this.openProviderMenu();
       return;
     }
