@@ -183,6 +183,15 @@ export function isProviderFooterColumn(column: number, info: string): boolean {
   return column >= start && column <= end;
 }
 
+export function isProviderFooterHit(
+  column: number,
+  row: number,
+  terminalHeight: number,
+  info: string
+): boolean {
+  return row === terminalHeight && isProviderFooterColumn(column, info);
+}
+
 function truncateToWidth(value: string, width: number, ellipsis = false): string {
   if (displayWidth(value) <= width) return value;
   const target = Math.max(0, width - (ellipsis ? 1 : 0));
@@ -833,7 +842,12 @@ export class Tui {
     }
     if (
       onButton ||
-      isProviderFooterColumn(column, this.footerInfo(columns))
+      isProviderFooterHit(
+        column,
+        row,
+        this.terminalHeight(),
+        this.footerInfo(columns)
+      )
     ) {
       if (!this.busy) this.openProviderMenu();
       return;
