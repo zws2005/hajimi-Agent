@@ -173,25 +173,6 @@ function displayWidth(value: string): number {
   );
 }
 
-// Footer content starts after the 2-column "╰─" border; only the model label
-// segment is clickable.
-export function isProviderFooterColumn(column: number, info: string): boolean {
-  const marker = info.indexOf("模型");
-  if (marker < 0) return false;
-  const start = 3 + displayWidth(info.slice(0, marker));
-  const end = 2 + displayWidth(info.trimEnd());
-  return column >= start && column <= end;
-}
-
-export function isProviderFooterHit(
-  column: number,
-  row: number,
-  terminalHeight: number,
-  info: string
-): boolean {
-  return row === terminalHeight && isProviderFooterColumn(column, info);
-}
-
 function truncateToWidth(value: string, width: number, ellipsis = false): string {
   if (displayWidth(value) <= width) return value;
   const target = Math.max(0, width - (ellipsis ? 1 : 0));
@@ -260,10 +241,8 @@ export class Tui {
   private progressTimer?: NodeJS.Timeout;
   private logicalLines: string[] = [];
   private contentLines: string[] = [];
-  private contentLogical: number[] = [];
   private foldBlocks: FoldBlock[] = [];
   private streamingFold: FoldBlock | null = null;
-  private lastContentStart = 0;
   private wrappedWidth = 0;
   private scrollOffset = 0;
   private mouseBuffer = "";
@@ -368,13 +347,9 @@ export class Tui {
     const before = this.contentLines.length;
     for (const row of rows) {
       const clean = sanitizeTerminalText(row);
-      const logicalIndex = this.logicalLines.length;
       this.logicalLines.push(clean);
       const wrapped = wrapLine(clean, width);
       this.contentLines.push(...wrapped);
-      for (let index = 0; index < wrapped.length; index += 1) {
-        this.contentLogical.push(logicalIndex);
-      }
     }
     if (this.logicalLines.length > MAX_LOGICAL_LINES) {
       const removed = this.logicalLines.length - MAX_LOGICAL_LINES;
@@ -384,7 +359,6 @@ export class Tui {
     } else if (this.contentLines.length > MAX_WRAPPED_LINES) {
       const removed = this.contentLines.length - MAX_WRAPPED_LINES;
       this.contentLines.splice(0, removed);
-      this.contentLogical.splice(0, removed);
     }
     const added = Math.max(0, this.contentLines.length - before);
     if (this.scrollOffset > 0) this.scrollOffset += added;
@@ -419,7 +393,6 @@ export class Tui {
   private rewrap(width: number): void {
     this.wrappedWidth = width;
     const lines: string[] = [];
-    const logical: number[] = [];
     for (
       let index = 0;
       index < this.logicalLines.length;
@@ -429,18 +402,13 @@ export class Tui {
       const text =
         this.collapsedHeaderAt(index) ?? this.logicalLines[index] ?? "";
       const wrapped = wrapLine(text, width);
-      for (const row of wrapped) {
-        lines.push(row);
-        logical.push(index);
-      }
+      lines.push(...wrapped);
     }
     if (lines.length > MAX_WRAPPED_LINES) {
       const removed = lines.length - MAX_WRAPPED_LINES;
       lines.splice(0, removed);
-      logical.splice(0, removed);
     }
     this.contentLines = lines;
-    this.contentLogical = logical;
   }
 
   private render(): void {
@@ -460,7 +428,6 @@ export class Tui {
         0,
         this.contentLines.length - contentHeight - this.scrollOffset
       );
-      this.lastContentStart = start;
       body = this.contentLines.slice(start, start + contentHeight);
       while (body.length < contentHeight) body.push("");
     }
@@ -624,7 +591,6 @@ export class Tui {
   private clearContent(): void {
     this.logicalLines = [];
     this.contentLines = [];
-    this.contentLogical = [];
     this.foldBlocks = [];
     this.streamingFold = null;
     this.scrollOffset = 0;
@@ -673,9 +639,9 @@ export class Tui {
       this.providerMenuIndex >= 0
         ? [" ↑/↓ 或点击选择 · Enter 确认 · Esc 取消 "]
         : [
-            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · 点击 模型 · ${provider} `,
-            ` Enter 发送 · /help · 过程:${details} · 点击 模型 · ${provider} `,
-            ` Enter 发送 · 点击 模型 · ${provider} `,
+            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · 模型:${provider} `,
+            ` Enter 发送 · /help · 过程:${details} · 模型:${provider} `,
+            ` Enter 发送 · 模型:${provider} `,
             ` Enter 发送 · 过程:${details} `,
             " Enter "
           ];
@@ -840,32 +806,9 @@ export class Tui {
       }
       return;
     }
-    if (
-      onButton ||
-      isProviderFooterHit(
-        column,
-        row,
-        this.terminalHeight(),
-        this.footerInfo(columns)
-      )
-    ) {
-      if (!this.busy) this.openProviderMenu();
-      return;
+    if (onButton && !this.busy) {
+      this.openProviderMenu();
     }
-    this.toggleFoldAtRow(row);
-  }
-
-  private toggleFoldAtRow(row: number): void {
-    const offset = row - this.headerRows() - 1;
-    const contentIndex = this.lastContentStart + offset;
-    if (offset < 0 || contentIndex >= this.contentLogical.length) return;
-    const logicalIndex = this.contentLogical[contentIndex];
-    if (logicalIndex === undefined) return;
-    const block = this.foldBlocks.find(
-      (candidate) => candidate.headerIndex === logicalIndex
-    );
-    if (!block) return;
-    this.toggleFold(block);
   }
 
   private toggleFold(block: FoldBlock): void {

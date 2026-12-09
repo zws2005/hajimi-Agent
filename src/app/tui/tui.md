@@ -77,8 +77,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 背景透明且只保留角色；终端高度不足 24 行或宽度不足 36 列时自动隐藏，布局回退为无图标版本。
 哈吉米同时是 TUI 的助手角色名：任务标题显示为 `[任务] 哈吉米: …`，最终回复标题显示为 `● 哈吉米 回复`。
 每个任务的标题行（`▼ [任务] … [收起]`）以及 `/search`、`/web-fetch` 的结果都是可折叠输出块：
-点击标题行收起该任务的工具调用和过程（哈吉米回复、抓取结果保持显示），再次点击展开；
-也可以输入 `/fold [on|off|编号]` 收起或展开。
+输入 `/fold [on|off|编号]` 收起或展开；鼠标点击只响应顶部 `[ 模型: … ]` 按钮和展开后的选择列表。
 关键信息用加粗和颜色标注：任务标题青色，错误红色，警告黄色，完成提示绿色，
 采集输出路径和哈吉米回复标题高亮。终端字号由终端本身控制，TUI 不做修改。
 顶部标题栏的 `[ 模型: … ]` 是可点击按钮：点击打开 Provider 选择列表，
@@ -102,7 +101,7 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 | `/memory [工具名] [--all]` | 只读查看工具经验统计或指定工具的条目 |
 | `/provider [auto\|bailian\|deepseek\|demo]` | 打开 Provider 选择列表，或直接指定 |
 | `/details [on\|off\|show]` | 切换过程显示或重放最近一次过程 |
-| `/fold [on\|off\|编号]` | 收起或展开任务以及 `/search`、`/web-fetch` 的输出块，也可点击标题行 |
+| `/fold [on\|off\|编号]` | 收起或展开任务以及 `/search`、`/web-fetch` 的输出块 |
 | `/search <关键词>` | 直接执行 Web Search |
 | `/trace` | 显示最新 trace 文件最近 20 行 |
 | `/session` | 显示最近一次 Agent Session 路径 |
@@ -110,8 +109,8 @@ TUI 进入终端备用屏幕，用内部缓冲保存输出并绘制固定布局�
 | `/quit` | 退出 |
 
 `Esc` 清空输入，左右键/Home/End 移动光标，上下键浏览命令历史，
-`PageUp`/`PageDown` 或鼠标滚轮滚动内容区，`Ctrl+L` 清空内容区，点击顶部 `[ 模型: … ]` 按钮打开 Provider 选择列表
-（上下键选择、回车确认、Esc 取消），点击 `/search`、`/web-fetch` 输出的标题行可收起或展开该块，
+`PageUp`/`PageDown` 或鼠标滚轮滚动内容区，`Ctrl+L` 清空内容区，
+鼠标点击只响应顶部 `[ 模型: … ]` 按钮（上下键选择、回车确认、Esc 取消）和展开后的 Provider 列表行，
 `Ctrl+C` 或 `/quit` 退出。输出过程默认展开，输入 `/details` 可收起。
 
 ## 7. Agent 执行流程
@@ -178,7 +177,6 @@ providerMenuFirstRow: number // 选择列表第一行在屏幕上的行号，用
 sessionPath: string
 logicalLines: string[]   // 未换行的输出
 contentLines: string[]   // 按当前宽度换行后的输出
-contentLogical: number[] // contentLines 每一行对应的 logicalLines 下标
 foldBlocks: FoldBlock[]  // 任务与 web-search / web-fetch 可折叠输出块
 streamingFold: FoldBlock | null // 运行中的任务块，随输出增长
 scrollOffset: number     // 距离底部的行数
