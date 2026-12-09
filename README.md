@@ -237,6 +237,10 @@ Web Fetch：
 `WEB_FETCH_PROVIDER`。各后端的具体计费和限速以其官方 API 文档为准。
 Firecrawl 未配置 Key 时也能以较低限速匿名调用，但建议配置 `FIRECRAWL_API_KEY`。
 
+普通网页通过 `crawl_url` 保存时，如果原生抓取遇到 PDF/二进制响应、反爬验证页
+或空正文，会自动改用已配置的 `WEB_FETCH_PROVIDER` 重试，并把结果继续写成
+JSON；未配置或使用 `http` 时不会产生额外费用。
+
 ```bash
 # Tavily Search + Extract
 export TAVILY_API_KEY="tvly-..."

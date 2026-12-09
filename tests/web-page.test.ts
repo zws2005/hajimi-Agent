@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { crawlUrl } from "../src/crawler";
+import { fetchPage, NonTextResponseError } from "../src/crawler/fetch";
 import {
   normalizeCrawlUrl,
   resolveCrawlSource
@@ -120,5 +121,129 @@ test("crawls exactly one URL and writes JSON through the generic source", async 
   } finally {
     globalThis.fetch = originalFetch;
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("fails instead of saving an empty record for an anti-bot challenge page", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "hajimi-agent-empty-"));
+  const originalFetch = globalThis.fetch;
+  const originalProvider = process.env.WEB_FETCH_PROVIDER;
+  delete process.env.WEB_FETCH_PROVIDER;
+  globalThis.fetch = async () =>
+    new Response(
+      "<html><script>var arg1='challenge';location.reload();</script></html>",
+      {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" }
+      }
+    );
+
+  try {
+    await assert.rejects(
+      () =>
+        crawlUrl("https://example.com/challenge", {
+          outputPath: path.join(directory, "page.json")
+        }),
+      /没有可提取的标题或正文/
+    );
+    await assert.rejects(
+      readFile(path.join(directory, "page.json"), "utf8"),
+      /ENOENT/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalProvider === undefined) {
+      delete process.env.WEB_FETCH_PROVIDER;
+    } else {
+      process.env.WEB_FETCH_PROVIDER = originalProvider;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("falls back to the configured web_fetch provider for an unreadable page", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "hajimi-agent-fallback-"));
+  const originalFetch = globalThis.fetch;
+  const originalProvider = process.env.WEB_FETCH_PROVIDER;
+  process.env.WEB_FETCH_PROVIDER = "firecrawl";
+  const target = "https://example.com/challenge";
+  let scrapeCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    if (url.startsWith("https://api.firecrawl.dev/")) {
+      scrapeCalls += 1;
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            markdown: "# 回退标题\n\n回退正文内容。",
+            metadata: {
+              title: "\n\t回退标题\n",
+              sourceURL: target,
+              statusCode: 200
+            }
+          }
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response(
+      "<html><script>var arg1='challenge';location.reload();</script></html>",
+      {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" }
+      }
+    );
+  }) as typeof fetch;
+
+  try {
+    const outputPath = path.join(directory, "page.json");
+    const result = await crawlUrl(target, { outputPath });
+    assert.equal(scrapeCalls, 1);
+    assert.equal(result.rowCount, 1);
+    assert.equal(result.sourceName, "web-fetch:firecrawl");
+    assert.equal(result.title, "回退标题");
+
+    const pages = JSON.parse(await readFile(outputPath, "utf8")) as Array<{
+      title: string;
+      content: string;
+      extractor: string;
+    }>;
+    assert.equal(pages[0]?.title, "回退标题");
+    assert.match(pages[0]?.content ?? "", /回退正文内容/);
+    assert.equal(pages[0]?.extractor, "firecrawl");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalProvider === undefined) {
+      delete process.env.WEB_FETCH_PROVIDER;
+    } else {
+      process.env.WEB_FETCH_PROVIDER = originalProvider;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("rejects binary responses such as PDF downloads", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(new Uint8Array(Buffer.from("%PDF-1.7\nfake pdf body")), {
+      status: 200,
+      headers: { "content-type": "application/pdf" }
+    });
+
+  try {
+    await assert.rejects(
+      () => fetchPage("https://example.com/paper.pdf", { attempts: 1 }),
+      (error: unknown) =>
+        error instanceof NonTextResponseError &&
+        /application\/pdf/.test(error.message)
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

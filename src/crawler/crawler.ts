@@ -1,13 +1,17 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fetchPage } from "./fetch";
+import { fetchPage, HttpError, NonTextResponseError } from "./fetch";
 import {
+  EmptyWebPageError,
   normalizeCrawlUrl,
   resolveCrawlSource,
   type ResolvedCrawlSource,
   type CrawlSource,
   type CrawlSourceKind
 } from "../sources";
+import { WebFetchService } from "../core/web-fetch/service";
+import type { WebFetchResult } from "../core/web-fetch/types";
+import { normalizeText } from "../utils/normalize";
 import type { CommentRecord } from "../comments/comment-types";
 import type { RawWebPageRecord } from "./web-page-types";
 
@@ -79,6 +83,47 @@ async function writeCrawlOutput<T>(
   const temporaryPath = `${outputPath}.tmp`;
   await writeFile(temporaryPath, source.serialize(items, { compact }), "utf8");
   await rename(temporaryPath, outputPath);
+}
+
+function configuredWebFetchFallback(): boolean {
+  const configured = process.env.WEB_FETCH_PROVIDER?.trim().toLowerCase();
+  return Boolean(configured && configured !== "http");
+}
+
+function shouldRetryWithWebFetch(error: unknown): boolean {
+  if (error instanceof NonTextResponseError || error instanceof EmptyWebPageError) {
+    return true;
+  }
+  return (
+    error instanceof HttpError &&
+    (error.status === 403 || error.status === 429 || error.status >= 500)
+  );
+}
+
+function webFetchResultToRecord(result: WebFetchResult): RawWebPageRecord {
+  let siteName = "";
+  try {
+    siteName = new URL(result.finalUrl).hostname;
+  } catch {
+    // Keep siteName empty when the provider returns a malformed URL.
+  }
+  return {
+    url: result.requestedUrl,
+    finalUrl: result.finalUrl,
+    title: normalizeText(result.title),
+    description: normalizeText(result.description),
+    siteName,
+    author: normalizeText(result.author),
+    publishedAt: normalizeText(result.publishedAt),
+    language: normalizeText(result.language),
+    canonicalUrl: result.finalUrl,
+    content: result.content,
+    headings: result.headings.map((text) => ({ level: 0, text })),
+    links: result.links,
+    images: result.images,
+    extractor: result.provider,
+    fetchedAt: result.fetchedAt
+  };
 }
 
 export function createPageOutputPath(
@@ -270,10 +315,62 @@ export async function crawlUrl(
   const outputPath =
     options.outputPath ??
     createPageOutputPath(resolved.url, resolved.extension);
-  const result = await collectResolvedSource(resolved, {
-    ...options,
-    outputPath
-  });
+  let result: CrawlResult<unknown>;
+  try {
+    result = await collectResolvedSource(resolved, {
+      ...options,
+      outputPath
+    });
+  } catch (error) {
+    if (
+      resolved.kind !== "web-page" ||
+      !configuredWebFetchFallback() ||
+      !shouldRetryWithWebFetch(error)
+    ) {
+      throw error;
+    }
+    throwIfAborted(options.signal);
+    report(options, "[crawl] native extraction failed; retrying with web_fetch provider");
+    let fetched: WebFetchResult;
+    try {
+      fetched = await new WebFetchService().fetch(resolved.url, {
+        maxChars: 200_000,
+        signal: options.signal
+      });
+    } catch (fallbackError) {
+      if (options.signal?.aborted) {
+        throw new Error("crawl cancelled");
+      }
+      const original = error instanceof Error ? error.message : String(error);
+      const fallback =
+        fallbackError instanceof Error
+          ? fallbackError.message
+          : String(fallbackError);
+      throw new Error(
+        `原生抓取失败（${original}）；web_fetch 回退也失败（${fallback}）`
+      );
+    }
+    throwIfAborted(options.signal);
+    const record = webFetchResultToRecord(fetched);
+    await writeCrawlOutput(
+      resolved.source,
+      [record],
+      outputPath,
+      options.compact === true
+    );
+    report(
+      options,
+      `[crawl] wrote 1 row to ${outputPath} (via ${fetched.provider})`
+    );
+    result = {
+      items: [record],
+      outputPath,
+      malformedRows: 0,
+      sourceName: `web-fetch:${fetched.provider}`,
+      finalUrl: fetched.finalUrl,
+      pagesFetched: 1
+    };
+  }
   const page = firstPagePreview(result.items);
   return {
     kind: resolved.kind,

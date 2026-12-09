@@ -30,12 +30,42 @@ export class HttpError extends Error {
   }
 }
 
+export class NonTextResponseError extends Error {
+  constructor(
+    message: string,
+    readonly contentType: string
+  ) {
+    super(message);
+    this.name = "NonTextResponseError";
+  }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
+}
+
+function isTextualContentType(contentType: string): boolean {
+  const type = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!type) return true;
+  return type.startsWith("text/") || /(?:html|xml|json|javascript)/.test(type);
+}
+
+function looksBinary(bytes: Uint8Array): boolean {
+  if (bytes.length === 0) return false;
+  const head = Buffer.from(bytes.subarray(0, 1024));
+  if (head.includes(0)) return true;
+  const prefix = head.subarray(0, 8).toString("latin1");
+  return (
+    prefix.startsWith("%PDF-") ||
+    prefix.startsWith("PK\u0003\u0004") ||
+    prefix.startsWith("\u0089PNG") ||
+    prefix.startsWith("ÿØÿ") ||
+    prefix.startsWith("GIF8")
+  );
 }
 
 function charsetFromContentType(contentType: string): string {
@@ -103,7 +133,19 @@ export async function fetchPage(
         lastError = error;
       } else {
         const contentType = response.headers.get("content-type") ?? "";
+        if (!isTextualContentType(contentType)) {
+          throw new NonTextResponseError(
+            `目标返回 ${contentType || "二进制内容"}，不是可解析的网页文本；请改用 web_fetch 读取正文，或提供 HTML 页面链接`,
+            contentType
+          );
+        }
         const bytes = new Uint8Array(await response.arrayBuffer());
+        if (looksBinary(bytes)) {
+          throw new NonTextResponseError(
+            `目标返回二进制内容（${contentType || "未知类型"}），不是可解析的网页文本；请改用 web_fetch 读取正文，或提供 HTML 页面链接`,
+            contentType
+          );
+        }
         const html = decodeBody(bytes, contentType);
         if (!html.trim()) {
           throw new Error(`Empty response body while fetching ${url}`);
@@ -119,6 +161,9 @@ export async function fetchPage(
       lastError = error;
       if (options.signal?.aborted) {
         throw new Error("fetch cancelled");
+      }
+      if (error instanceof NonTextResponseError) {
+        throw error;
       }
       if (error instanceof HttpError && !isRetryableStatus(error.status)) {
         throw error;
