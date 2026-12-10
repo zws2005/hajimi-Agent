@@ -28,6 +28,7 @@ const HELP = [
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
+  "点击输入框右侧 ➤   发送当前输入，等同 Enter",
   "按住鼠标左键拖动   选中文本；右键或 Ctrl+C 复制",
   "Ctrl+C             有选区时复制；无选区时取消任务或退出",
   "点击底部 /help      打开本帮助页；点击 [返回] 或按 Esc 回到对话",
@@ -110,6 +111,7 @@ const FOOTER_ROWS = 4;
 const READY_PREFIX = "哈吉米-Agent 已就绪  ";
 const HELP_BUTTON_LABEL = " /help 帮助 ";
 const BACK_BUTTON_LABEL = " [返回] ";
+const SEND_BUTTON_LABEL = " ➤ ";
 const PROVIDER_MENU_FOOTER = " ↑/↓ 或点击选择 · Enter 确认 · Esc 取消 ";
 const COPY_NOTICE_MS = 1_600;
 
@@ -814,6 +816,14 @@ export class Tui {
     return column >= start && column <= end;
   }
 
+  private onSendButton(column: number, row: number): boolean {
+    if (row !== this.inputBottomRow() - 1) return false;
+    const columns = this.terminalWidth();
+    if (columns < 12) return false;
+    const start = columns - displayWidth(SEND_BUTTON_LABEL);
+    return column >= start && column <= columns - 1;
+  }
+
   private footerInfo(columns: number): string {
     const label =
       this.providerMenuIndex >= 0
@@ -829,10 +839,13 @@ export class Tui {
     cursorColumn: number;
   } {
     const prefix = "│ › ";
-    const suffix = " │";
+    const suffix = "│";
     const available = Math.max(
       4,
-      columns - displayWidth(prefix) - displayWidth(suffix)
+      columns -
+        displayWidth(prefix) -
+        displayWidth(SEND_BUTTON_LABEL) -
+        displayWidth(suffix)
     );
     let start = 0;
     while (
@@ -856,12 +869,15 @@ export class Tui {
     }
     const content = visible.join("");
     const padding = " ".repeat(Math.max(0, remaining));
+    const sendButton = this.busy
+      ? `${ANSI.dim}${SEND_BUTTON_LABEL}${ANSI.reset}`
+      : `${ANSI.reverse}${ANSI.cyan}${SEND_BUTTON_LABEL}${ANSI.reset}`;
     const cursorColumn =
       displayWidth(prefix) +
       displayWidth(this.inputChars.slice(start, this.cursorIndex).join("")) +
       1;
     return {
-      text: `${ANSI.cyan}${prefix}${ANSI.reset}${content}${padding}${ANSI.cyan}${suffix}${ANSI.reset}`,
+      text: `${ANSI.cyan}${prefix}${ANSI.reset}${content}${padding}${sendButton}${ANSI.cyan}${suffix}${ANSI.reset}`,
       cursorColumn
     };
   }
@@ -1152,6 +1168,10 @@ export class Tui {
     }
     if (onButton && !this.busy) {
       this.openProviderMenu();
+      return;
+    }
+    if (this.onSendButton(column, row)) {
+      if (!this.busy) void this.submitInput();
       return;
     }
     this.toggleFoldAtRow(column, row);
