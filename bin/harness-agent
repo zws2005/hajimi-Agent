@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# harness-bench adapter: <repo>/bin/harness-agent --baseurl <url> --key <key> prompt <text>
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ ! -f "$ROOT/dist/src/cli/bench-cli.js" ]]; then
+  (cd "$ROOT" && npm run build) >&2
+fi
+
+exec node "$ROOT/dist/src/cli/bench-cli.js" "$@"

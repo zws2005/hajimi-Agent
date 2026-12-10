@@ -16,6 +16,7 @@
     "agent:demo": "npm run build && node dist/src/cli/agent-cli.js --demo",
     "tui": "npm run build && node dist/src/app/index.js",
     "start": "npm run tui",
+    "bench": "npm run build && node dist/src/cli/bench-cli.js",
     "search": "npm run build && node dist/src/cli/search-cli.js",
     "trace": "npm run build && node dist/src/cli/trace-cli.js"
   },
