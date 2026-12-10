@@ -28,7 +28,8 @@ const HELP = [
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
-  "按住鼠标左键拖动   选中并复制文本",
+  "按住鼠标左键拖动   选中文本；右键或 Ctrl+C 复制",
+  "Ctrl+C             有选区时复制；无选区时取消任务或退出",
   "点击底部 /help      打开本帮助页；点击 [返回] 或按 Esc 回到对话",
   "点击 [收起]/[展开]  收起或展开任务及 web-search / web-fetch 结果（同 /fold）",
   "点击顶部 [ 模型 ]   打开列表并点击对应行切换"
@@ -119,10 +120,12 @@ interface ScreenPoint {
 
 interface FoldBlock {
   collapsedHeader: string;
+  header: string;
   headerIndex: number;
   bodyStart: number;
   bodyEnd: number;
   collapsed: boolean;
+  hasDetails: boolean;
 }
 
 function extractUrl(value: string): string | undefined {
@@ -1012,10 +1015,12 @@ export class Tui {
           this.scrollFromWheel(-1);
         } else if (match[4] === "M" && (button & 32) !== 0) {
           if ((button & 3) === 0) this.updateSelection(column, row);
+        } else if (match[4] === "M" && button === 2) {
+          if (this.selectionVisible) this.copySelection();
         } else if (match[4] === "M" && button === 0) {
           this.beginSelection(column, row);
         } else if (match[4] === "m" && (button & 3) === 0) {
-          this.finishSelection();
+          this.finishSelection(column, row);
         }
         this.mouseBuffer = rest.slice(match[0].length);
         continue;
@@ -1055,14 +1060,16 @@ export class Tui {
     this.render();
   }
 
-  private finishSelection(): void {
+  private finishSelection(column: number, row: number): void {
     const start = this.selectionStart;
     if (!this.selectionPending || !start) return;
-    const end = this.selectionEnd ?? start;
+    this.selectionEnd = { column, row };
+    const end = this.selectionEnd;
     const dragged = start.row !== end.row || start.column !== end.column;
     this.selectionPending = false;
     if (dragged) {
-      this.copySelection();
+      this.selectionVisible = true;
+      this.render();
     } else {
       this.resetSelection();
       this.handleClick(start.column, start.row);
@@ -1089,7 +1096,11 @@ export class Tui {
     while (lines.length > 0 && lines[0] === "") lines.shift();
     while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
     const selected = lines.join("\n");
-    if (!selected.trim()) return;
+    this.resetSelection();
+    if (!selected.trim()) {
+      this.render();
+      return;
+    }
     const encoded = Buffer.from(selected, "utf8").toString("base64");
     process.stdout.write(`\x1b]52;c;${encoded}\x07`);
     this.showCopyNotice(`已复制 ${Array.from(selected).length} 字符`);
@@ -1187,6 +1198,10 @@ export class Tui {
     key: readline.Key
   ): void => {
     if (this.closed) return;
+    if (key.ctrl && key.name === "c" && this.selectionVisible) {
+      this.copySelection();
+      return;
+    }
     if (key.ctrl && (key.name === "c" || key.name === "d")) {
       if (this.busy) {
         const signal = this.operationAbort?.signal;
@@ -1410,17 +1425,16 @@ export class Tui {
     this.print("");
     const title = styled(`[任务] ${label}`, STYLE.accent);
     const headerIndex = this.logicalLines.length;
-    this.print(
-      `${styled("▼", STYLE.success)} ${title}  ${styled("[收起]", STYLE.bold)}`
-    );
+    this.print(`${styled("▼", STYLE.success)} ${title}`);
     const block: FoldBlock = {
       collapsedHeader: `${styled("▶", STYLE.success)} ${title}  ${styled("[展开]", STYLE.bold)}`,
+      header: `${styled("▼", STYLE.success)} ${title}  ${styled("[收起]", STYLE.bold)}`,
       headerIndex,
       bodyStart: headerIndex + 1,
       bodyEnd: this.logicalLines.length,
-      collapsed: false
+      collapsed: false,
+      hasDetails: false
     };
-    this.foldBlocks.push(block);
     this.streamingFold = block;
     this.progressTimer = setInterval(() => this.render(), 1000);
   }
@@ -1466,7 +1480,19 @@ export class Tui {
 
   private recordProcess(line: string): void {
     this.lastProcess.push(line);
-    if (this.detailsExpanded) this.print(`  ${line}`);
+    const block = this.streamingFold;
+    const revealed = Boolean(block && !block.hasDetails);
+    if (block && !block.hasDetails) {
+      block.hasDetails = true;
+      this.logicalLines[block.headerIndex] = block.header;
+      this.foldBlocks.push(block);
+      this.rewrap(this.terminalWidth());
+    }
+    if (this.detailsExpanded) {
+      this.print(`  ${line}`);
+    } else if (revealed) {
+      this.render();
+    }
   }
 
   private printProcessSummary(): void {
@@ -1666,10 +1692,12 @@ export class Tui {
     if (body.length > 0) this.print(body.join("\n"));
     this.foldBlocks.push({
       collapsedHeader,
+      header: expandedHeader,
       headerIndex,
       bodyStart: headerIndex + 1,
       bodyEnd: this.logicalLines.length,
-      collapsed: false
+      collapsed: false,
+      hasDetails: true
     });
     this.render();
   }
