@@ -28,7 +28,8 @@ const HELP = [
   "/clear             清空当前内容区，历史日志不会删除",
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
-  "Shift+拖动         选中并复制文本",
+  "按住鼠标左键拖动   选中并复制文本",
+  "点击底部 /help      打开本帮助页；点击 [返回] 或按 Esc 回到对话",
   "点击 [收起]/[展开]  收起或展开任务及 web-search / web-fetch 结果（同 /fold）",
   "点击顶部 [ 模型 ]   打开列表并点击对应行切换"
 ];
@@ -106,6 +107,15 @@ const WHEEL_STEP = 3;
 const HEADER_ROWS = 2;
 const FOOTER_ROWS = 4;
 const READY_PREFIX = "哈吉米-Agent 已就绪  ";
+const HELP_BUTTON_LABEL = " /help 帮助 ";
+const BACK_BUTTON_LABEL = " [返回] ";
+const PROVIDER_MENU_FOOTER = " ↑/↓ 或点击选择 · Enter 确认 · Esc 取消 ";
+const COPY_NOTICE_MS = 1_600;
+
+interface ScreenPoint {
+  column: number;
+  row: number;
+}
 
 interface FoldBlock {
   collapsedHeader: string;
@@ -217,6 +227,79 @@ function wrapLine(value: string, width: number): string[] {
   return rows;
 }
 
+function sliceByDisplayWidth(
+  value: string,
+  start: number,
+  end: number
+): string {
+  if (end < start) return "";
+  let result = "";
+  let column = 0;
+  for (const character of value) {
+    const width = characterWidth(character.codePointAt(0) ?? 0);
+    if (width === 0) {
+      if (column > start && column - 1 <= end) result += character;
+      continue;
+    }
+    const characterStart = column;
+    const characterEnd = column + width - 1;
+    if (characterEnd >= start && characterStart <= end) result += character;
+    column += width;
+  }
+  return result;
+}
+
+const ANSI_SEQUENCE_AT =
+  /^(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_])/;
+
+function highlightDisplayRange(
+  value: string,
+  start: number,
+  end: number
+): string {
+  if (end < start) return value;
+  let result = "";
+  let column = 0;
+  let highlighted = false;
+  let index = 0;
+  while (index < value.length) {
+    if (value[index] === "\x1b") {
+      const match = ANSI_SEQUENCE_AT.exec(value.slice(index));
+      if (match) {
+        result += match[0];
+        if (highlighted && /^\x1b\[(?:0|27)?m$/.test(match[0])) {
+          result += ANSI.reverse;
+        }
+        index += match[0].length;
+        continue;
+      }
+    }
+    const codePoint = value.codePointAt(index) ?? 0;
+    const character = String.fromCodePoint(codePoint);
+    const width = characterWidth(codePoint);
+    if (width === 0) {
+      result += character;
+      index += character.length;
+      continue;
+    }
+    const characterStart = column;
+    const characterEnd = column + width - 1;
+    const selected = characterEnd >= start && characterStart <= end;
+    if (selected && !highlighted) {
+      result += ANSI.reverse;
+      highlighted = true;
+    } else if (!selected && highlighted) {
+      result += "\x1b[27m";
+      highlighted = false;
+    }
+    result += character;
+    column += width;
+    index += character.length;
+  }
+  if (highlighted) result += "\x1b[27m";
+  return result;
+}
+
 export class Tui {
   private sessions: SessionSummary[] = [];
   private closed = false;
@@ -248,6 +331,15 @@ export class Tui {
   private lastContentStart = 0;
   private wrappedWidth = 0;
   private scrollOffset = 0;
+  private helpOpen = false;
+  private helpScrollOffset = 0;
+  private selectionStart?: ScreenPoint;
+  private selectionEnd?: ScreenPoint;
+  private selectionVisible = false;
+  private selectionPending = false;
+  private lastScreenPlain: string[] = [];
+  private copyNotice = "";
+  private copyNoticeTimer?: NodeJS.Timeout;
   private mouseBuffer = "";
   private fullScreen = false;
   private keyStream?: PassThrough;
@@ -285,13 +377,16 @@ export class Tui {
     if (!process.stdout.isTTY) return;
     this.fullScreen = true;
     process.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J\x1b[H");
-    process.stdout.write("\x1b[?1000h\x1b[?1006h");
+    // ?1002 reports drag motion, which the TUI uses for left-button selection.
+    process.stdout.write("\x1b[?1002h\x1b[?1006h");
   }
 
   private leaveFullScreen(): void {
     if (!this.fullScreen) return;
     this.fullScreen = false;
-    process.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l");
+    process.stdout.write(
+      "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l"
+    );
   }
 
   private print(text = ""): void {
@@ -443,7 +538,9 @@ export class Tui {
 
     const contentHeight = this.contentHeight();
     let body: string[];
-    if (this.providerMenuIndex >= 0) {
+    if (this.helpOpen) {
+      body = this.helpBody(contentHeight);
+    } else if (this.providerMenuIndex >= 0) {
       body = this.providerMenuBody(contentHeight);
     } else {
       const maxOffset = Math.max(0, this.contentLines.length - contentHeight);
@@ -457,8 +554,9 @@ export class Tui {
       while (body.length < contentHeight) body.push("");
     }
 
-    const line =
-      this.providerMenuIndex >= 0
+    const line = this.helpOpen
+      ? this.helpInputLine(columns)
+      : this.providerMenuIndex >= 0
         ? this.menuInputLine(columns)
         : this.inputLine(columns);
     const screen = [
@@ -471,13 +569,17 @@ export class Tui {
       line.text,
       this.inputBottom(columns)
     ];
+    this.lastScreenPlain = screen.map((row) => sanitizeTerminalText(row));
+    const visibleScreen = this.selectionVisible
+      ? this.applySelectionHighlight(screen)
+      : screen;
 
     let output = "\x1b[?25l";
-    const limit = Math.min(screen.length, rows);
+    const limit = Math.min(visibleScreen.length, rows);
     for (let index = 0; index < limit; index += 1) {
-      output += `\x1b[${index + 1};1H\x1b[2K${screen[index]}`;
+      output += `\x1b[${index + 1};1H\x1b[2K${visibleScreen[index]}`;
     }
-    if (!this.busy && this.providerMenuIndex < 0) {
+    if (!this.busy && this.providerMenuIndex < 0 && !this.helpOpen) {
       output += `\x1b[${rows - 1};${Math.min(line.cursorColumn, columns)}H\x1b[?25h`;
     }
     process.stdout.write(output);
@@ -514,11 +616,16 @@ export class Tui {
 
   private statusLine(columns: number): string {
     let text: string;
-    if (this.providerMenuIndex >= 0) {
+    if (this.helpOpen) {
+      text =
+        " 帮助 · PageUp/PageDown 或滚轮滚动 · 点击 [返回] 或按 Esc 回到对话";
+    } else if (this.providerMenuIndex >= 0) {
       text = " 选择 Provider · ↑/↓ 或点击 · Enter 确认 · Esc 取消";
     } else if (this.busy) {
       const seconds = Math.floor((Date.now() - this.operationStartedAt) / 1000);
       text = ` [进行中] ${this.operationLabel} · ${seconds}s · Ctrl+C 取消`;
+    } else if (this.copyNotice) {
+      text = ` ${this.copyNotice}`;
     } else if (this.scrollOffset > 0) {
       text = ` 已上滚 ${this.scrollOffset} 行 · PageDown 向下 · 共 ${this.contentLines.length} 行`;
     } else {
@@ -598,6 +705,7 @@ export class Tui {
   }
 
   private scrollBy(delta: number): void {
+    this.resetSelection();
     const maxOffset = Math.max(
       0,
       this.contentLines.length - this.contentHeight()
@@ -611,6 +719,36 @@ export class Tui {
 
   private scrollPage(direction: number): void {
     this.scrollBy(direction * Math.max(1, this.contentHeight() - 1));
+  }
+
+  private scrollHelp(direction: number): void {
+    this.resetSelection();
+    const maxOffset = Math.max(
+      0,
+      this.helpRows().length - this.contentHeight()
+    );
+    this.helpScrollOffset = Math.max(
+      0,
+      Math.min(maxOffset, this.helpScrollOffset + direction)
+    );
+    this.render();
+  }
+
+  private openHelp(): void {
+    if (this.closed) return;
+    this.resetSelection();
+    this.providerMenuIndex = -1;
+    this.helpOpen = true;
+    this.helpScrollOffset = 0;
+    this.render();
+  }
+
+  private closeHelp(): void {
+    if (!this.helpOpen) return;
+    this.helpOpen = false;
+    this.helpScrollOffset = 0;
+    this.resetSelection();
+    this.render();
   }
 
   private clearContent(): void {
@@ -634,7 +772,7 @@ export class Tui {
 
   private inputTop(columns: number): string {
     const prefix = "╭─";
-    const label = " 输入 ";
+    const label = this.helpOpen ? " 帮助 " : " 输入 ";
     const suffix = "╮";
     const fill = Math.max(
       2,
@@ -660,22 +798,27 @@ export class Tui {
     return `${ANSI.cyan}${prefix}${info}${"─".repeat(fill)}${suffix}${ANSI.reset}`;
   }
 
+  private inputBottomRow(): number {
+    return this.headerRows() + this.contentHeight() + FOOTER_ROWS;
+  }
+
+  private onFooterAction(column: number, row: number): boolean {
+    if (row !== this.inputBottomRow()) return false;
+    const info = this.footerInfo(this.terminalWidth());
+    if (!info.trim()) return false;
+    const start = displayWidth("╰─") + 1;
+    const end = start + displayWidth(info) - 1;
+    return column >= start && column <= end;
+  }
+
   private footerInfo(columns: number): string {
-    const details = this.detailsExpanded ? "展开" : "收起";
-    const provider = this.providerSummary();
-    const candidates =
+    const label =
       this.providerMenuIndex >= 0
-        ? [" ↑/↓ 或点击选择 · Enter 确认 · Esc 取消 "]
-        : [
-            ` Enter 发送 · /help 帮助 · 过程:${details} · 滚轮/PageUp 滚动 · 模型:${provider} `,
-            ` Enter 发送 · /help · 过程:${details} · 模型:${provider} `,
-            ` Enter 发送 · 模型:${provider} `,
-            ` Enter 发送 · 过程:${details} `,
-            " Enter "
-          ];
-    return (
-      candidates.find((candidate) => displayWidth(candidate) + 3 <= columns) ?? " "
-    );
+        ? PROVIDER_MENU_FOOTER
+        : this.helpOpen
+          ? BACK_BUTTON_LABEL
+          : HELP_BUTTON_LABEL;
+    return displayWidth(label) + 3 <= columns ? label : " ";
   }
 
   private inputLine(columns: number): {
@@ -718,6 +861,67 @@ export class Tui {
       text: `${ANSI.cyan}${prefix}${ANSI.reset}${content}${padding}${ANSI.cyan}${suffix}${ANSI.reset}`,
       cursorColumn
     };
+  }
+
+  private helpInputLine(columns: number): {
+    text: string;
+    cursorColumn: number;
+  } {
+    const available = Math.max(1, columns - 2);
+    return {
+      text: `${ANSI.cyan}│${" ".repeat(available)}│${ANSI.reset}`,
+      cursorColumn: 0
+    };
+  }
+
+  private helpRows(): string[] {
+    const lines = [
+      styled("哈吉米-Agent 帮助", STYLE.accent),
+      "",
+      ...HELP,
+      "",
+      styled("点击底部 [返回] 或按 Esc 回到对话。", STYLE.dim)
+    ];
+    const width = this.terminalWidth();
+    return lines.flatMap((line) => wrapLine(line, width));
+  }
+
+  private helpBody(height: number): string[] {
+    const rows = this.helpRows();
+    const maxOffset = Math.max(0, rows.length - height);
+    this.helpScrollOffset = Math.max(
+      0,
+      Math.min(maxOffset, this.helpScrollOffset)
+    );
+    const body = rows.slice(
+      this.helpScrollOffset,
+      this.helpScrollOffset + height
+    );
+    while (body.length < height) body.push("");
+    return body;
+  }
+
+  private applySelectionHighlight(rows: readonly string[]): string[] {
+    const start = this.selectionStart;
+    const end = this.selectionEnd;
+    if (!start || !end) return [...rows];
+    const forward =
+      start.row < end.row ||
+      (start.row === end.row && start.column <= end.column);
+    const from = forward ? start : end;
+    const to = forward ? end : start;
+    const columns = this.terminalWidth();
+    return rows.map((row, index) => {
+      const rowNumber = index + 1;
+      if (rowNumber < from.row || rowNumber > to.row) return row;
+      const startColumn =
+        rowNumber === from.row ? Math.max(0, from.column - 1) : 0;
+      const endColumn =
+        rowNumber === to.row
+          ? Math.min(columns - 1, to.column - 1)
+          : columns - 1;
+      return highlightDisplayRange(row, startColumn, endColumn);
+    });
   }
 
   private menuInputLine(columns: number): {
@@ -800,10 +1004,18 @@ export class Tui {
       if (match) {
         const rawButton = Number(match[1]);
         const button = rawButton & ~(4 | 8 | 16);
-        if (button === 64) this.scrollBy(WHEEL_STEP);
-        else if (button === 65) this.scrollBy(-WHEEL_STEP);
-        else if (match[4] === "M" && rawButton === 0) {
-          this.handleClick(Number(match[2]), Number(match[3]));
+        const column = Number(match[2]);
+        const row = Number(match[3]);
+        if (button === 64) {
+          this.scrollFromWheel(1);
+        } else if (button === 65) {
+          this.scrollFromWheel(-1);
+        } else if (match[4] === "M" && (button & 32) !== 0) {
+          if ((button & 3) === 0) this.updateSelection(column, row);
+        } else if (match[4] === "M" && button === 0) {
+          this.beginSelection(column, row);
+        } else if (match[4] === "m" && (button & 3) === 0) {
+          this.finishSelection();
         }
         this.mouseBuffer = rest.slice(match[0].length);
         continue;
@@ -817,7 +1029,96 @@ export class Tui {
     if (passthrough) this.keyStream?.write(passthrough);
   };
 
+  private scrollFromWheel(direction: number): void {
+    if (this.helpOpen) {
+      this.scrollHelp(-direction * WHEEL_STEP);
+    } else {
+      this.scrollBy(direction * WHEEL_STEP);
+    }
+  }
+
+  private beginSelection(column: number, row: number): void {
+    const hadSelection = this.selectionVisible;
+    this.resetSelection();
+    this.selectionStart = { column, row };
+    this.selectionEnd = { column, row };
+    this.selectionPending = true;
+    if (hadSelection) this.render();
+  }
+
+  private updateSelection(column: number, row: number): void {
+    if (!this.selectionPending || !this.selectionStart) return;
+    const end = this.selectionEnd ?? this.selectionStart;
+    if (end.column === column && end.row === row) return;
+    this.selectionEnd = { column, row };
+    this.selectionVisible = true;
+    this.render();
+  }
+
+  private finishSelection(): void {
+    const start = this.selectionStart;
+    if (!this.selectionPending || !start) return;
+    const end = this.selectionEnd ?? start;
+    const dragged = start.row !== end.row || start.column !== end.column;
+    this.selectionPending = false;
+    if (dragged) {
+      this.copySelection();
+    } else {
+      this.resetSelection();
+      this.handleClick(start.column, start.row);
+    }
+  }
+
+  private copySelection(): void {
+    const start = this.selectionStart;
+    const end = this.selectionEnd;
+    if (!start || !end) return;
+    const forward =
+      start.row < end.row ||
+      (start.row === end.row && start.column <= end.column);
+    const from = forward ? start : end;
+    const to = forward ? end : start;
+    const lines: string[] = [];
+    for (let row = from.row; row <= to.row; row += 1) {
+      const text = this.lastScreenPlain[row - 1] ?? "";
+      const startColumn = row === from.row ? from.column - 1 : 0;
+      const endColumn =
+        row === to.row ? to.column - 1 : this.terminalWidth() - 1;
+      lines.push(sliceByDisplayWidth(text, startColumn, endColumn).trimEnd());
+    }
+    while (lines.length > 0 && lines[0] === "") lines.shift();
+    while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    const selected = lines.join("\n");
+    if (!selected.trim()) return;
+    const encoded = Buffer.from(selected, "utf8").toString("base64");
+    process.stdout.write(`\x1b]52;c;${encoded}\x07`);
+    this.showCopyNotice(`已复制 ${Array.from(selected).length} 字符`);
+  }
+
+  private showCopyNotice(message: string): void {
+    this.copyNotice = message;
+    if (this.copyNoticeTimer) clearTimeout(this.copyNoticeTimer);
+    this.copyNoticeTimer = setTimeout(() => {
+      this.copyNoticeTimer = undefined;
+      if (this.closed) return;
+      this.copyNotice = "";
+      this.render();
+    }, COPY_NOTICE_MS);
+    this.render();
+  }
+
+  private resetSelection(): void {
+    this.selectionStart = undefined;
+    this.selectionEnd = undefined;
+    this.selectionVisible = false;
+    this.selectionPending = false;
+  }
+
   private handleClick(column: number, row: number): void {
+    if (this.helpOpen) {
+      if (this.onFooterAction(column, row)) this.closeHelp();
+      return;
+    }
     const columns = this.terminalWidth();
     const onButton =
       row === this.headerRow() && this.onProviderButton(column, columns);
@@ -832,6 +1133,10 @@ export class Tui {
         this.providerMenuIndex = index;
         this.applyProviderMenu();
       }
+      return;
+    }
+    if (this.onFooterAction(column, row)) {
+      this.openHelp();
       return;
     }
     if (onButton && !this.busy) {
@@ -894,6 +1199,44 @@ export class Tui {
         return;
       }
       this.quit();
+      return;
+    }
+    if (this.selectionVisible || this.selectionPending) {
+      this.resetSelection();
+      this.render();
+    }
+    if (this.helpOpen) {
+      if (key.name === "escape") {
+        this.closeHelp();
+        return;
+      }
+      const page = Math.max(1, this.contentHeight() - 1);
+      if (key.name === "pageup") {
+        this.scrollHelp(-page);
+        return;
+      }
+      if (key.name === "pagedown") {
+        this.scrollHelp(page);
+        return;
+      }
+      if (key.name === "up") {
+        this.scrollHelp(-1);
+        return;
+      }
+      if (key.name === "down") {
+        this.scrollHelp(1);
+        return;
+      }
+      if (key.name === "home") {
+        this.helpScrollOffset = 0;
+        this.render();
+        return;
+      }
+      if (key.name === "end") {
+        this.helpScrollOffset = Number.MAX_SAFE_INTEGER;
+        this.render();
+        return;
+      }
       return;
     }
     if (this.providerMenuIndex >= 0) {
@@ -1175,11 +1518,7 @@ export class Tui {
       return;
     }
     if (command === "/help") {
-      this.print(HELP.join("\n"));
-      this.print(
-        `输出过程: ${this.detailsExpanded ? "展开" : "收起"} · 可用 /details 切换`
-      );
-      this.prompt();
+      this.openHelp();
       return;
     }
     if (command === "/clear") {
@@ -1683,6 +2022,10 @@ export class Tui {
     if (this.closed) return;
     this.closed = true;
     this.stopProgress();
+    if (this.copyNoticeTimer) {
+      clearTimeout(this.copyNoticeTimer);
+      this.copyNoticeTimer = undefined;
+    }
     this.operationAbort?.abort();
     process.stdin.off("data", this.handleStdinData);
     process.stdout.off("resize", this.handleResize);
