@@ -5,6 +5,7 @@ data/agent-sessions/
 data/app-traces/
 data/memory/
 data/auth/
+.hajimi-trace.jsonl
 
 .env
 .env.*
