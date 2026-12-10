@@ -29,7 +29,7 @@ const HELP = [
   "/quit              退出",
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
   "Shift+拖动         选中并复制文本",
-  "点击任务标题行     收起或展开任务及 web-search / web-fetch 结果（同 /fold）",
+  "点击 [收起]/[展开]  收起或展开任务及 web-search / web-fetch 结果（同 /fold）",
   "点击顶部 [ 模型 ]   打开列表并点击对应行切换"
 ];
 
@@ -241,8 +241,11 @@ export class Tui {
   private progressTimer?: NodeJS.Timeout;
   private logicalLines: string[] = [];
   private contentLines: string[] = [];
+  private contentLogical: number[] = [];
+  private contentRowOffset: number[] = [];
   private foldBlocks: FoldBlock[] = [];
   private streamingFold: FoldBlock | null = null;
+  private lastContentStart = 0;
   private wrappedWidth = 0;
   private scrollOffset = 0;
   private mouseBuffer = "";
@@ -347,9 +350,16 @@ export class Tui {
     const before = this.contentLines.length;
     for (const row of rows) {
       const clean = sanitizeTerminalText(row);
+      const logicalIndex = this.logicalLines.length;
       this.logicalLines.push(clean);
       const wrapped = wrapLine(clean, width);
-      this.contentLines.push(...wrapped);
+      let rowOffset = 0;
+      for (const wrappedRow of wrapped) {
+        this.contentLines.push(wrappedRow);
+        this.contentLogical.push(logicalIndex);
+        this.contentRowOffset.push(rowOffset);
+        rowOffset += displayWidth(wrappedRow);
+      }
     }
     if (this.logicalLines.length > MAX_LOGICAL_LINES) {
       const removed = this.logicalLines.length - MAX_LOGICAL_LINES;
@@ -359,6 +369,8 @@ export class Tui {
     } else if (this.contentLines.length > MAX_WRAPPED_LINES) {
       const removed = this.contentLines.length - MAX_WRAPPED_LINES;
       this.contentLines.splice(0, removed);
+      this.contentLogical.splice(0, removed);
+      this.contentRowOffset.splice(0, removed);
     }
     const added = Math.max(0, this.contentLines.length - before);
     if (this.scrollOffset > 0) this.scrollOffset += added;
@@ -393,6 +405,8 @@ export class Tui {
   private rewrap(width: number): void {
     this.wrappedWidth = width;
     const lines: string[] = [];
+    const logical: number[] = [];
+    const offsets: number[] = [];
     for (
       let index = 0;
       index < this.logicalLines.length;
@@ -402,13 +416,23 @@ export class Tui {
       const text =
         this.collapsedHeaderAt(index) ?? this.logicalLines[index] ?? "";
       const wrapped = wrapLine(text, width);
-      lines.push(...wrapped);
+      let rowOffset = 0;
+      for (const row of wrapped) {
+        lines.push(row);
+        logical.push(index);
+        offsets.push(rowOffset);
+        rowOffset += displayWidth(row);
+      }
     }
     if (lines.length > MAX_WRAPPED_LINES) {
       const removed = lines.length - MAX_WRAPPED_LINES;
       lines.splice(0, removed);
+      logical.splice(0, removed);
+      offsets.splice(0, removed);
     }
     this.contentLines = lines;
+    this.contentLogical = logical;
+    this.contentRowOffset = offsets;
   }
 
   private render(): void {
@@ -428,6 +452,7 @@ export class Tui {
         0,
         this.contentLines.length - contentHeight - this.scrollOffset
       );
+      this.lastContentStart = start;
       body = this.contentLines.slice(start, start + contentHeight);
       while (body.length < contentHeight) body.push("");
     }
@@ -591,8 +616,11 @@ export class Tui {
   private clearContent(): void {
     this.logicalLines = [];
     this.contentLines = [];
+    this.contentLogical = [];
+    this.contentRowOffset = [];
     this.foldBlocks = [];
     this.streamingFold = null;
+    this.lastContentStart = 0;
     this.scrollOffset = 0;
     this.render();
   }
@@ -808,7 +836,39 @@ export class Tui {
     }
     if (onButton && !this.busy) {
       this.openProviderMenu();
+      return;
     }
+    this.toggleFoldAtRow(column, row);
+  }
+
+  private toggleFoldAtRow(column: number, row: number): boolean {
+    const offset = row - this.headerRows() - 1;
+    const contentIndex = this.lastContentStart + offset;
+    if (offset < 0 || contentIndex >= this.contentLogical.length) return false;
+    const logicalIndex = this.contentLogical[contentIndex];
+    if (logicalIndex === undefined) return false;
+    const block = this.foldBlocks.find(
+      (candidate) => candidate.headerIndex === logicalIndex
+    );
+    if (!block) return false;
+
+    const marker = block.collapsed ? "[展开]" : "[收起]";
+    const header = block.collapsed
+      ? block.collapsedHeader
+      : this.logicalLines[logicalIndex] ?? "";
+    const labelIndex = header.indexOf(marker);
+    if (labelIndex < 0) return false;
+    const labelStart = displayWidth(header.slice(0, labelIndex));
+    const labelEnd = labelStart + displayWidth(marker) - 1;
+
+    const rowText = this.contentLines[contentIndex] ?? "";
+    const clickX = column - 1;
+    if (clickX < 0 || clickX >= displayWidth(rowText)) return false;
+    const logicalX = (this.contentRowOffset[contentIndex] ?? 0) + clickX;
+    if (logicalX < labelStart || logicalX > labelEnd) return false;
+
+    this.toggleFold(block);
+    return true;
   }
 
   private toggleFold(block: FoldBlock): void {
