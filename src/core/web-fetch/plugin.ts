@@ -4,6 +4,12 @@ import { WebFetchService } from "./service";
 export interface WebFetchPluginOptions {
   service?: WebFetchService;
   onTrace?: (type: string, data?: Record<string, unknown>) => void;
+  /** Content length used when the model does not pass maxChars. */
+  defaultMaxChars?: number;
+  /** Truncate the serialized tool result to this many characters. */
+  maxResultChars?: number;
+  /** Return only title/url/publishedAt/content instead of every field. */
+  compact?: boolean;
 }
 
 function boundedInteger(
@@ -22,14 +28,25 @@ export function createWebFetchPlugin(
 ): AgentPlugin {
   const service = options.service ?? new WebFetchService();
   const onTrace = options.onTrace;
+  const defaultMaxChars = Math.min(
+    200_000,
+    Math.max(1_000, Math.trunc(options.defaultMaxChars ?? 40_000))
+  );
+  const compact = options.compact ?? false;
+  const maxContentChars = Math.min(
+    200_000,
+    Math.max(1_000, options.maxResultChars ?? 200_000)
+  );
+  const effectiveDefaultChars = Math.min(defaultMaxChars, maxContentChars);
   return {
     name: "web-fetch",
     setup(context) {
       context.tools.register({
         name: "web_fetch",
-        description:
-          "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。同一 URL 不要重复抓取；结果最多约 60000 字符。",
-        maxResultChars: 60_000,
+        description: compact
+          ? `只读获取一个 HTTP/HTTPS 网址并返回标题、发布日期和正文，不生成采集输出。同一 URL 不要重复抓取；结果最多约 ${options.maxResultChars ?? 10_000} 字符。`
+          : "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。同一 URL 不要重复抓取；结果最多约 60000 字符。",
+        maxResultChars: options.maxResultChars ?? 60_000,
         parameters: {
           type: "object",
           properties: {
@@ -40,8 +57,8 @@ export function createWebFetchPlugin(
             maxChars: {
               type: "integer",
               minimum: 1000,
-              maximum: 200000,
-              description: "正文最大字符数，默认 40000；整个工具结果最多约 60000 字符"
+              maximum: maxContentChars,
+              description: `正文最大字符数，默认 ${effectiveDefaultChars}；整个工具结果最多约 ${options.maxResultChars ?? 60_000} 字符`
             }
           },
           required: ["url"]
@@ -50,7 +67,12 @@ export function createWebFetchPlugin(
           if (execution.signal.aborted) throw new Error("cancelled");
           const url = String(args.url ?? "").trim();
           if (!url) throw new Error("url is required");
-          const maxChars = boundedInteger(args.maxChars, 40_000, 1_000, 200_000);
+          const maxChars = boundedInteger(
+            args.maxChars,
+            effectiveDefaultChars,
+            1_000,
+            Math.max(1_000, maxContentChars)
+          );
           const startedAt = Date.now();
           onTrace?.("webfetch/start", { url, maxChars });
           onTrace?.("webfetch/provider", { provider: service.name });
@@ -68,7 +90,14 @@ export function createWebFetchPlugin(
               imageCount: result.images.length,
               durationMs: Date.now() - startedAt
             });
-            return result;
+            if (!compact) return result;
+            return {
+              title: result.title,
+              url: result.finalUrl,
+              publishedAt: result.publishedAt,
+              content: result.content,
+              truncated: result.truncated
+            };
           } catch (error) {
             onTrace?.("webfetch/error", {
               url,

@@ -2,29 +2,60 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadEnvFile } from "../app/env";
-import { createAppPresetRegistry } from "../app/presets";
 import {
   buildHarnessSubmission,
   buildHarnessTrace,
   collectHarnessOutputs,
   serializeHarnessTrace
 } from "../bench/protocol";
+import { ToolRegistry } from "../core/agent";
 import { AgentLoop } from "../core/agent-loop";
-import { createCrawlerTools } from "../core/agent-loop/crawler-tools";
 import { OpenAiCompatibleProvider } from "../core/llm";
-import { defaultToolMemoryStateDirectory } from "../core/plugins/tool-experience-memory";
+import { createWebFetchPlugin } from "../core/web-fetch";
+import { createWebSearchPlugin } from "../core/websearch";
 import type { SessionRecord } from "../core/session/types";
 
 const DEFAULT_MODEL = "deepseek-chat";
-const DEFAULT_MAX_STEPS = 20;
+const DEFAULT_MAX_STEPS = 10;
 
-const HARNESS_MODE_PROMPT = `你正在以非交互方式执行一个跑分任务。
-规则：
-1. 直接完成用户任务，最后一条消息就是提交给评测的最终答案；不要反问，不要等待用户确认。
-2. 使用与任务相同的语言作答。
-3. 需要外部信息时调用工具核实，不要编造链接、数据或抓取结果。
-4. 需要保存文件时写入当前工作目录；crawl_url 的采集结果会自动保存在当前目录的 data/pages/ 下。
-5. 答案中给出结论和关键依据，不要提到跑分、harness、评测协议或内部实现。`;
+const BENCH_SEARCH_MAX_RESULTS = 4;
+const BENCH_SEARCH_LIMIT = 8;
+const BENCH_SEARCH_RESULT_CHARS = 6_000;
+const BENCH_FETCH_MAX_CHARS = 8_000;
+const BENCH_FETCH_RESULT_CHARS = 10_000;
+const BENCH_MAX_TOOL_CALLS = 8;
+
+class BenchToolRegistry extends ToolRegistry {
+  private calls = 0;
+
+  override async execute(
+    call: Parameters<ToolRegistry["execute"]>[0],
+    context: Parameters<ToolRegistry["execute"]>[1]
+  ) {
+    this.calls += 1;
+    if (this.calls > BENCH_MAX_TOOL_CALLS) {
+      return {
+        callId: call.id,
+        name: call.name,
+        content:
+          "已达到本次任务的工具调用上限，请不要再调用工具，立即基于已有信息给出最终答案。",
+        isError: true,
+        durationMs: 0
+      };
+    }
+    return super.execute(call, context);
+  }
+}
+
+const HARNESS_MODE_PROMPT = `你正在以非交互方式完成一个信息查证任务，最后一条消息就是提交给评测的答案。
+
+要求：
+1. 直接作答，不反问、不等待确认；使用与任务相同的语言，先给结论，再给关键依据和来源链接，答案尽量简短。
+2. 先 web_search 找权威来源，再 web_fetch 打开最相关的一到三个页面核实正文；不要只凭搜索摘要下结论，不要编造链接、数据或抓取结果。
+3. 效率优先：同一事实不要反复搜索，整个任务尽量控制在 4 次搜索、3 次抓取以内；同一 URL 只抓取一次；互不依赖的搜索或网页可在同一轮并行调用；信息足够就立即作答。
+4. 题目带截止日期时，优先找与该日期匹配的来源或历史快照；只能拿到实时数据时，注明数据抓取时间，不要断言“期间未变化”。
+5. 题目涉及多个人物或多个对象时，逐一给出明确结论，并指出最可能被问及的那个。
+6. 不要提到跑分、harness、评测协议或内部实现。`;
 
 interface BenchOptions {
   baseUrl?: string;
@@ -138,10 +169,7 @@ async function main(): Promise<void> {
     } else if (!options.baseUrl || !options.apiKey) {
       answer = "适配器启动参数缺少 --baseurl 或 --key，无法调用模型。";
     } else {
-      const preset = createAppPresetRegistry({
-        memoryStateDirectory: defaultToolMemoryStateDirectory()
-      }).get("research");
-      systemPrompt = `${preset.systemPrompt}\n\n${HARNESS_MODE_PROMPT}`;
+      systemPrompt = HARNESS_MODE_PROMPT;
       const baseUrl = normalizeBaseUrl(options.baseUrl);
       const provider = new OpenAiCompatibleProvider({
         name: "bench",
@@ -155,9 +183,21 @@ async function main(): Promise<void> {
 
       const loop = new AgentLoop({
         provider,
-        tools: createCrawlerTools(),
+        tools: new BenchToolRegistry(),
         systemPrompt,
-        plugins: preset.plugins,
+        plugins: [
+          createWebSearchPlugin({
+            defaultMaxResults: BENCH_SEARCH_MAX_RESULTS,
+            maxResultsLimit: BENCH_SEARCH_LIMIT,
+            maxResultChars: BENCH_SEARCH_RESULT_CHARS,
+            allowContent: false
+          }),
+          createWebFetchPlugin({
+            defaultMaxChars: BENCH_FETCH_MAX_CHARS,
+            maxResultChars: BENCH_FETCH_RESULT_CHARS,
+            compact: true
+          })
+        ],
         maxSteps: options.maxSteps,
         sessionDirectory: path.resolve(
           __dirname,

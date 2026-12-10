@@ -359,6 +359,60 @@ test("web-fetch plugin registers the web_fetch agent tool", async () => {
   }
 });
 
+test("web-fetch plugin compact mode caps content and drops metadata", async () => {
+  let receivedMaxChars = 0;
+  const provider: WebFetchProvider = {
+    name: "mock",
+    async fetch(url, options): Promise<WebFetchResult> {
+      receivedMaxChars = options?.maxChars ?? 0;
+      return {
+        provider: "mock",
+        requestedUrl: url,
+        finalUrl: url,
+        status: 200,
+        contentType: "text/markdown",
+        title: "标题",
+        description: "描述",
+        author: "作者",
+        publishedAt: "2026-12-01",
+        language: "zh",
+        content: "正".repeat(20_000),
+        headings: ["大标题"],
+        links: [{ text: "链接", url: "https://example.com/link" }],
+        images: [{ alt: "封面", url: "https://example.com/cover.png" }],
+        contentLength: 20_000,
+        truncated: false,
+        fetchedAt: "2026-12-10T00:00:00.000Z"
+      };
+    }
+  };
+  const tools = new ToolRegistry();
+  const plugins = new PluginRegistry(new SessionLog(), tools);
+  await plugins.setup([
+    createWebFetchPlugin({
+      service: new WebFetchService(provider),
+      defaultMaxChars: 8_000,
+      maxResultChars: 10_000,
+      compact: true
+    })
+  ]);
+  try {
+    const result = await tools.execute(
+      { id: "webfetch-compact", name: "web_fetch", arguments: { url: "https://example.com" } },
+      { sessionId: "test", signal: new AbortController().signal }
+    );
+    assert.equal(result.isError, false);
+    assert.equal(receivedMaxChars, 8_000);
+    assert.ok(result.content.length <= 10_000 + 20);
+    assert.match(result.content, /标题/);
+    assert.match(result.content, /2026-12-01/);
+    assert.ok(!result.content.includes("cover.png"));
+    assert.ok(!result.content.includes("大标题"));
+  } finally {
+    await plugins.dispose();
+  }
+});
+
 test("web-fetch decodes GBK pages declared by header or meta", async () => {
   const originalFetch = globalThis.fetch;
   const gbkHello = Buffer.from([0xc4, 0xe3, 0xba, 0xc3]);

@@ -4,22 +4,44 @@ import { WebSearchService } from "./service";
 export interface WebSearchPluginOptions {
   service?: WebSearchService;
   onTrace?: (type: string, data?: Record<string, unknown>) => void;
+  /** Result count used when the model does not pass maxResults. */
+  defaultMaxResults?: number;
+  /** Upper bound for the model-supplied maxResults. */
+  maxResultsLimit?: number;
+  /** Truncate the serialized tool result to this many characters. */
+  maxResultChars?: number;
+  /** When false, ignore includeContent so search stays snippet-only. */
+  allowContent?: boolean;
+}
+
+function clampInteger(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
 export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): AgentPlugin {
   const service = options.service ?? new WebSearchService();
   const onTrace = options.onTrace;
+  const defaultMaxResults = clampInteger(options.defaultMaxResults ?? 5, 1, 20);
+  const maxResultsLimit = clampInteger(options.maxResultsLimit ?? 20, 1, 20);
+  const allowContent = options.allowContent ?? true;
   return {
     name: "web-search",
     setup(context) {
       context.tools.register({
         name: "web_search",
         description: "搜索互联网并返回标题、链接和摘要。",
+        ...(options.maxResultChars !== undefined
+          ? { maxResultChars: options.maxResultChars }
+          : {}),
         parameters: {
           type: "object",
           properties: {
             query: { type: "string", description: "搜索关键词" },
-            maxResults: { type: "integer", minimum: 1, maximum: 20 },
+            maxResults: {
+              type: "integer",
+              minimum: 1,
+              maximum: maxResultsLimit
+            },
             topic: {
               type: "string",
               enum: ["general", "news", "finance"],
@@ -35,15 +57,15 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
         async execute(args, execution) {
           if (execution.signal.aborted) throw new Error("cancelled");
           const query = String(args.query ?? "").trim();
-          const requestedLimit = Number(args.maxResults ?? 5);
+          const requestedLimit = Number(args.maxResults ?? defaultMaxResults);
           const maxResults = Number.isFinite(requestedLimit)
-            ? Math.max(1, Math.min(20, Math.trunc(requestedLimit)))
-            : 5;
+            ? clampInteger(requestedLimit, 1, maxResultsLimit)
+            : defaultMaxResults;
           const topic =
             args.topic === "news" || args.topic === "finance"
               ? args.topic
               : "general";
-          const includeContent = args.includeContent === true;
+          const includeContent = allowContent && args.includeContent === true;
           const startedAt = Date.now();
           onTrace?.("websearch/start", {
             query,
