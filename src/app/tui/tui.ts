@@ -30,6 +30,7 @@ const HELP = [
   "PageUp/PageDown    滚动内容区；鼠标滚轮同样可用",
   "点击输入框右侧 ➤   发送当前输入，等同 Enter",
   "按住鼠标左键拖动   选中文本；右键或 Ctrl+C 复制",
+  "拖动选区时滚轮     滚动内容，继续扩大选区",
   "Ctrl+C             有选区时复制；无选区时取消任务或退出",
   "点击底部 /help      打开本帮助页；点击 [返回] 或按 Esc 回到对话",
   "点击 [收起]/[展开]  收起或展开任务及 web-search / web-fetch 结果（同 /fold）",
@@ -1025,10 +1026,14 @@ export class Tui {
         const button = rawButton & ~(4 | 8 | 16);
         const column = Number(match[2]);
         const row = Number(match[3]);
-        if (button === 64) {
-          this.scrollFromWheel(1);
-        } else if (button === 65) {
-          this.scrollFromWheel(-1);
+        const wheel =
+          (button & 64) !== 0 && (button & 128) === 0 && (button & 2) === 0
+            ? (button & 1) === 0
+              ? 1
+              : -1
+            : 0;
+        if (wheel !== 0) {
+          this.scrollFromWheel(wheel, { column, row });
         } else if (match[4] === "M" && (button & 32) !== 0) {
           if ((button & 3) === 0) this.updateSelection(column, row);
         } else if (match[4] === "M" && button === 2) {
@@ -1050,12 +1055,41 @@ export class Tui {
     if (passthrough) this.keyStream?.write(passthrough);
   };
 
-  private scrollFromWheel(direction: number): void {
+  private scrollFromWheel(direction: number, point?: ScreenPoint): void {
     if (this.helpOpen) {
       this.scrollHelp(-direction * WHEEL_STEP);
+    } else if (point && this.selectionPending) {
+      this.scrollSelectionBy(direction * WHEEL_STEP, point);
     } else {
       this.scrollBy(direction * WHEEL_STEP);
     }
+  }
+
+  private scrollSelectionBy(delta: number, point: ScreenPoint): void {
+    const start = this.selectionStart;
+    const end = this.selectionEnd;
+    if (!start || !end) return;
+    const maxOffset = Math.max(
+      0,
+      this.contentLines.length - this.contentHeight()
+    );
+    const before = this.scrollOffset;
+    this.scrollOffset = Math.max(
+      0,
+      Math.min(maxOffset, this.scrollOffset + delta)
+    );
+    const applied = this.scrollOffset - before;
+    const first = this.headerRows() + 1;
+    const last = this.headerRows() + this.contentHeight();
+    const clampRow = (row: number): number =>
+      Math.max(first, Math.min(last, row));
+    if (applied !== 0) {
+      start.row = clampRow(start.row + applied);
+    }
+    end.column = Math.max(1, Math.min(this.terminalWidth(), point.column));
+    end.row = clampRow(point.row);
+    this.selectionVisible = true;
+    this.render();
   }
 
   private beginSelection(column: number, row: number): void {
