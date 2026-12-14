@@ -329,6 +329,17 @@ async function main(): Promise<void> {
       ),
       onEvent: (event) => {
         events.push(event);
+        if (event.type === "assistant/message") {
+          process.stderr.write(
+            `[bench] assistant chars=${event.message.content.length} tools=${event.message.toolCalls?.length ?? 0}\n`
+          );
+        } else if (event.type === "tool/call") {
+          process.stderr.write(`[bench] tool start ${event.call.name}\n`);
+        } else if (event.type === "tool/result") {
+          process.stderr.write(
+            `[bench] tool done ${event.result.name} error=${event.result.isError} ms=${event.result.durationMs}\n`
+          );
+        }
       }
     });
     const result = await loop.run(options.prompt);
