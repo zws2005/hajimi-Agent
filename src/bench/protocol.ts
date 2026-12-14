@@ -1,4 +1,4 @@
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import type { ToolCall } from "../core/llm/types";
 import type { SessionRecord } from "../core/session/types";
@@ -7,23 +7,8 @@ const TRACE_BUDGET_BYTES = 3_500_000;
 const INITIAL_FIELD_LIMIT = 12_000;
 const MIN_FIELD_LIMIT = 500;
 const MAX_ANSWER_BYTES = 900_000;
-const MAX_SINGLE_OUTPUT_BYTES = 4 * 1024 * 1024;
-const MAX_TOTAL_OUTPUT_BYTES = 10 * 1024 * 1024;
-const MAX_OUTPUTS = 20;
-
-const OUTPUT_EXTENSIONS = new Set([
-  ".csv",
-  ".json",
-  ".jsonl",
-  ".txt",
-  ".md",
-  ".html",
-  ".htm",
-  ".xml",
-  ".yaml",
-  ".yml",
-  ".tsv"
-]);
+const MAX_TOTAL_OUTPUT_BYTES = 12 * 1024 * 1024;
+const MAX_OUTPUTS = 100;
 
 export interface HarnessOutput {
   path: string;
@@ -63,6 +48,58 @@ function nonEmpty(text: string, fallback: string): string {
   return text.trim() ? text : fallback;
 }
 
+function extractAttachmentUrls(prompt: string): Map<string, string> {
+  const links = new Map<string, string>();
+  for (const match of prompt.matchAll(/!?\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+    const label = match[1] ?? "";
+    const url = match[2] ?? "";
+    if (label.includes("附件") && /^https?:\/\//i.test(url)) {
+      links.set(url, label);
+    }
+  }
+  return links;
+}
+
+function stripAttachmentTargets(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (match, label: string) =>
+      label.includes("附件") ? label : match
+    )
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, (match, label: string) =>
+      label.includes("附件") ? label : match
+    );
+}
+
+function redactAttachmentUrls(
+  text: string,
+  links: ReadonlyMap<string, string>
+): string {
+  let result = text;
+  for (const [url, label] of links) {
+    result = result.split(url).join(label);
+  }
+  return result;
+}
+
+function redactValue(
+  value: unknown,
+  links: ReadonlyMap<string, string>
+): unknown {
+  if (typeof value === "string") return redactAttachmentUrls(value, links);
+  if (Array.isArray(value)) {
+    return value.map((item) => redactValue(item, links));
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        redactValue(item, links)
+      ])
+    );
+  }
+  return value;
+}
+
 function eventTime(record: SessionRecord, fallback: number): number {
   const parsed = Date.parse(record.at);
   return Number.isFinite(parsed) ? Math.max(0, Math.trunc(parsed)) : fallback;
@@ -86,6 +123,7 @@ export function buildHarnessTrace(
   const firstTime = options.events.length
     ? eventTime(options.events[0]!, startedAt)
     : startedAt;
+  const attachmentUrls = extractAttachmentUrls(options.userPrompt);
   const records: HarnessTraceRecord[] = [
     {
       role: "system",
@@ -95,9 +133,12 @@ export function buildHarnessTrace(
     },
     {
       role: "user",
-      turn: 0,
+      turn: 1,
       time: firstTime,
-      content: nonEmpty(options.userPrompt, "(empty prompt)")
+      content: nonEmpty(
+        stripAttachmentTargets(options.userPrompt),
+        "(empty prompt)"
+      )
     }
   ];
   const pending = new Map<string, { call: ToolCall; turn: number }>();
@@ -136,7 +177,22 @@ export function buildHarnessTrace(
       });
     }
   }
-  return records;
+  return records.map((record) => {
+    if (record.role === "tool") {
+      return {
+        ...record,
+        arguments: redactValue(
+          record.arguments,
+          attachmentUrls
+        ) as Record<string, unknown>,
+        result: redactAttachmentUrls(record.result, attachmentUrls)
+      };
+    }
+    return {
+      ...record,
+      content: redactAttachmentUrls(record.content, attachmentUrls)
+    };
+  });
 }
 
 function shrinkArguments(
@@ -263,16 +319,13 @@ async function walkOutputFiles(
     }
     if (!entry.isFile() || excluded.has(absolute)) continue;
     if (entry.name.endsWith(".tmp")) continue;
-    if (!OUTPUT_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-      continue;
-    }
     files.push(absolute);
   }
 }
 
 /**
  * harvest files created in the agent cwd so harness-bench can upload them.
- * The harness reads each file relative to cwd and enforces its own 12 MiB cap.
+ * The runner accepts any regular file, up to 100 outputs and 12 MiB total.
  */
 export async function collectHarnessOutputs(
   cwd: string,
@@ -289,12 +342,11 @@ export async function collectHarnessOutputs(
     if (outputs.length >= MAX_OUTPUTS) break;
     let info;
     try {
-      info = await stat(file);
+      info = await lstat(file);
     } catch {
       continue;
     }
     if (!info.isFile() || info.size <= 0) continue;
-    if (info.size > MAX_SINGLE_OUTPUT_BYTES) continue;
     if (totalBytes + info.size > MAX_TOTAL_OUTPUT_BYTES) continue;
     const relative = path.relative(cwd, file).split(path.sep).join("/");
     if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) {

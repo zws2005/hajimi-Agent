@@ -218,7 +218,7 @@ function parseArgs(args: readonly string[], env: NodeJS.ProcessEnv): BenchOption
     apiKey: (apiKey ?? env.HAJIMI_BENCH_API_KEY)?.trim() || undefined,
     model: (model ?? env.HAJIMI_BENCH_MODEL ?? env.DEEPSEEK_MODEL)?.trim() || DEFAULT_MODEL,
     maxSteps,
-    prompt: promptParts.join(" ").trim()
+    prompt: promptParts.join(" ")
   };
 }
 

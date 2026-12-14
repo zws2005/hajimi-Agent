@@ -122,6 +122,11 @@ test("buildHarnessTrace follows the harness role and field schema", () => {
     assert.deepEqual(Object.keys(line).sort(), allowed[role]!.sort());
     assert.ok(typeof line.time === "number" && line.time >= 0);
     assert.ok(typeof line.turn === "number" && line.turn >= 0);
+    if (role === "system") {
+      assert.equal(line.turn, 0);
+    } else {
+      assert.ok((line.turn as number) >= 1);
+    }
     if (role === "tool") {
       assert.ok(typeof line.name === "string" && line.name.length > 0);
       assert.equal(typeof line.arguments, "object");
@@ -200,14 +205,14 @@ test("buildHarnessSubmission emits one strict hb_result object", () => {
   assert.ok(parsed.answer.length > 0);
 });
 
-test("collectHarnessOutputs lists only uploadable files under cwd", async () => {
+test("collectHarnessOutputs lists any regular file under cwd", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "hajimi-bench-out-"));
   try {
     await mkdir(path.join(directory, "data", "pages"), { recursive: true });
     await mkdir(path.join(directory, "node_modules"), { recursive: true });
     await writeFile(path.join(directory, "data", "pages", "a.csv"), "a,b\n1,2\n");
     await writeFile(path.join(directory, "notes.md"), "# 说明\n");
-    await writeFile(path.join(directory, "skip.exe"), "binary");
+    await writeFile(path.join(directory, "report.pdf"), "%PDF-1.4\n");
     await writeFile(path.join(directory, ".hidden.json"), "{}");
     await writeFile(path.join(directory, "node_modules", "x.json"), "{}");
     await writeFile(path.join(directory, "big.csv"), "x".repeat(5 * 1024 * 1024));
@@ -215,14 +220,59 @@ test("collectHarnessOutputs lists only uploadable files under cwd", async () => 
     const outputs = await collectHarnessOutputs(directory);
     assert.deepEqual(
       outputs.map((output) => output.path),
-      ["data/pages/a.csv", "notes.md"]
+      ["big.csv", "data/pages/a.csv", "notes.md", "report.pdf"]
     );
     for (const output of outputs) {
       assert.ok(output.content.trim().length > 0);
       assert.ok(!output.path.includes("\\"));
       assert.ok(!output.path.startsWith("/"));
+      assert.ok(!output.path.includes(".."));
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("buildHarnessTrace omits signed attachment links", () => {
+  const signedImage = "https://example.org/invoice.png?sig=secret";
+  const signedFile = "https://example.org/items.csv?sig=secret2";
+  const prompt = [
+    "核对发票金额和清单是否一致。",
+    `![附件 1](${signedImage})`,
+    `[附件 2](${signedFile})`
+  ].join("\n");
+  const records = buildHarnessTrace({
+    systemPrompt: "系统提示",
+    userPrompt: prompt,
+    events: [
+      record("2026-12-10T02:00:00.000Z", {
+        type: "assistant/message",
+        message: {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            { id: "c1", name: "web_fetch", arguments: { url: signedImage } }
+          ]
+        }
+      }),
+      record("2026-12-10T02:00:01.000Z", {
+        type: "tool/result",
+        result: {
+          callId: "c1",
+          name: "web_fetch",
+          content: `已读取 ${signedFile}`,
+          isError: false,
+          durationMs: 3
+        }
+      })
+    ],
+    startedAt: Date.parse("2026-12-10T02:00:00.000Z")
+  });
+  const text = serializeHarnessTrace(records);
+  assert.ok(text.includes("附件 1"));
+  assert.ok(text.includes("附件 2"));
+  assert.ok(!text.includes("example.org"));
+  assert.ok(!text.includes("sig="));
+  const tool = parseTrace(text).find((line) => line.role === "tool")!;
+  assert.deepEqual(tool.arguments, { url: "附件 1" });
 });
