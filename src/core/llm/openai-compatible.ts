@@ -72,6 +72,71 @@ function parseArguments(raw: string | undefined): Record<string, unknown> {
   }
 }
 
+function parseDsmlValue(attributes: string, raw: string): unknown {
+  if (/string\s*=\s*"true"/.test(attributes)) return raw;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Some DeepSeek-compatible endpoints return tool calls as DSML markup in the
+ * content instead of the structured tool_calls field. The tag delimiters can
+ * contain one or more full-width/ASCII vertical bars.
+ */
+export function extractDsmlToolCalls(content: string): {
+  content: string;
+  toolCalls: ToolCall[];
+} {
+  const invokePattern =
+    /<[｜|]+DSML[｜|]+\s*invoke\b([^>]*)>([\s\S]*?)<\/[｜|]+DSML[｜|]+\s*invoke\s*>/g;
+  const parameterPattern =
+    /<[｜|]+DSML[｜|]+\s*parameter\b([^>]*)>([\s\S]*?)<\/[｜|]+DSML[｜|]+\s*parameter\s*>/g;
+  const toolCalls: ToolCall[] = [];
+  const spans: Array<{ start: number; end: number }> = [];
+
+  for (const match of content.matchAll(invokePattern)) {
+    const attributes = match[1] ?? "";
+    const name = attributes.match(/name\s*=\s*"([^"]*)"/)?.[1];
+    if (!name) continue;
+    const args: Record<string, unknown> = {};
+    for (const parameter of (match[2] ?? "").matchAll(parameterPattern)) {
+      const parameterAttributes = parameter[1] ?? "";
+      const parameterName = parameterAttributes.match(
+        /name\s*=\s*"([^"]*)"/
+      )?.[1];
+      if (!parameterName) continue;
+      args[parameterName] = parseDsmlValue(
+        parameterAttributes,
+        (parameter[2] ?? "").trim()
+      );
+    }
+    toolCalls.push({
+      id: `dsml_call_${toolCalls.length + 1}`,
+      name,
+      arguments: args
+    });
+    const start = match.index ?? 0;
+    spans.push({ start, end: start + match[0].length });
+  }
+
+  if (toolCalls.length === 0) return { content, toolCalls };
+
+  let text = "";
+  let cursor = 0;
+  for (const span of spans) {
+    text += content.slice(cursor, span.start);
+    cursor = span.end;
+  }
+  text += content.slice(cursor);
+  text = text
+    .replace(/<\/?[｜|]+DSML[｜|]+\s*(?:calls|tool_calls)\s*>/g, "")
+    .trim();
+  return { content: text, toolCalls };
+}
+
 function toApiMessage(message: ChatMessage): Record<string, unknown> {
   if (message.role === "tool") {
     return { role: "tool", tool_call_id: message.toolCallId, content: message.content };
@@ -233,15 +298,23 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         throw new Error(data.error?.message ?? `${this.name} API returned no message`);
       }
 
-      const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((call, index) => ({
+      let toolCalls: ToolCall[] = (message.tool_calls ?? []).map((call, index) => ({
         id: call.id ?? `call_${index + 1}`,
         name: call.function?.name ?? "unknown_tool",
         arguments: parseArguments(call.function?.arguments)
       }));
+      let content = message.content ?? "";
+      if (toolCalls.length === 0 && content.includes("DSML")) {
+        const parsed = extractDsmlToolCalls(content);
+        if (parsed.toolCalls.length > 0) {
+          content = parsed.content;
+          toolCalls = parsed.toolCalls;
+        }
+      }
 
       const usage = parseUsage(data.usage);
       return {
-        content: message.content ?? "",
+        content,
         toolCalls,
         ...(usage ? { usage } : {})
       };
