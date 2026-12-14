@@ -4,6 +4,7 @@ import {
   createWebFetchPlugin,
   createWebFetchProvider,
   DeepSeekWebFetchProvider,
+  FallbackWebFetchProvider,
   FirecrawlWebFetchProvider,
   HttpWebFetchProvider,
   TavilyWebFetchProvider,
@@ -456,6 +457,79 @@ test("web-fetch decodes GBK pages declared by header or meta", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("web-fetch provider selection supports a fallback chain", () => {
+  const provider = createWebFetchProvider({
+    WEB_FETCH_PROVIDER: "firecrawl, tavily",
+    FIRECRAWL_API_KEY: "fc-test",
+    TAVILY_API_KEY: "tvly-test"
+  });
+  assert.equal(provider.name, "firecrawl,tavily");
+  assert.throws(
+    () =>
+      createWebFetchProvider({
+        WEB_FETCH_PROVIDER: "firecrawl,unknown",
+        FIRECRAWL_API_KEY: "fc-test"
+      }),
+    /未知 Web Fetch Provider: unknown/
+  );
+});
+
+test("fallback web-fetch provider falls back on failures and aggregates errors", async () => {
+  const resultFor = (provider: string): WebFetchResult => ({
+    provider,
+    requestedUrl: "https://example.com",
+    finalUrl: "https://example.com",
+    status: 200,
+    contentType: "text/markdown",
+    title: "Title",
+    description: "",
+    author: "",
+    publishedAt: "",
+    language: "",
+    content: "content",
+    headings: [],
+    links: [],
+    images: [],
+    contentLength: 7,
+    truncated: false,
+    fetchedAt: "2026-12-14T00:00:00.000Z"
+  });
+  const failing: WebFetchProvider = {
+    name: "firecrawl",
+    async fetch() {
+      throw new Error("Firecrawl scrape HTTP 429: rate limited");
+    }
+  };
+  let backupCalls = 0;
+  const backup: WebFetchProvider = {
+    name: "tavily",
+    async fetch() {
+      backupCalls += 1;
+      return resultFor("tavily");
+    }
+  };
+  const result = await new FallbackWebFetchProvider([
+    failing,
+    backup
+  ]).fetch("https://example.com");
+  assert.equal(result.provider, "tavily");
+  assert.equal(backupCalls, 1);
+
+  const failingBackup: WebFetchProvider = {
+    name: "tavily",
+    async fetch() {
+      throw new Error("Tavily extract returned no content");
+    }
+  };
+  await assert.rejects(
+    () =>
+      new FallbackWebFetchProvider([failing, failingBackup]).fetch(
+        "https://example.com"
+      ),
+    /All web fetch providers failed: firecrawl: Firecrawl scrape HTTP 429: rate limited; tavily: Tavily extract returned no content/
+  );
 });
 
 test("web-fetch service defers provider configuration errors until use", () => {

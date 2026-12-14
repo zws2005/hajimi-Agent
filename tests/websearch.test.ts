@@ -3,10 +3,12 @@ import test from "node:test";
 import {
   BingSearchProvider,
   DeepSeekSearchProvider,
+  FallbackSearchProvider,
   FirecrawlSearchProvider,
   TavilySearchProvider,
   WebSearchService,
-  createSearchProvider
+  createSearchProvider,
+  type SearchProvider
 } from "../src/core/websearch";
 
 test("Bing provider parses search results", async () => {
@@ -197,6 +199,86 @@ test("search provider selection requires an explicit paid provider", () => {
     () => createSearchProvider({ WEB_SEARCH_PROVIDER: "unknown" }),
     /未知 Web Search Provider/
   );
+});
+
+test("search provider selection supports a comma-separated fallback chain", () => {
+  const provider = createSearchProvider({
+    WEB_SEARCH_PROVIDER: "firecrawl, tavily",
+    FIRECRAWL_API_KEY: "fc-test",
+    TAVILY_API_KEY: "tvly-test"
+  });
+  assert.equal(provider.name, "firecrawl,tavily");
+  assert.throws(
+    () => createSearchProvider({ WEB_SEARCH_PROVIDER: "firecrawl,unknown" }),
+    /未知 Web Search Provider: unknown/
+  );
+});
+
+test("fallback search provider tries the next provider on failure or empty results", async () => {
+  let backupCalls = 0;
+  const failing: SearchProvider = {
+    name: "firecrawl",
+    async search() {
+      throw new Error("Firecrawl search HTTP 429: rate limited");
+    }
+  };
+  const empty: SearchProvider = {
+    name: "empty",
+    async search(query) {
+      return { query, provider: "empty", results: [] };
+    }
+  };
+  const backup: SearchProvider = {
+    name: "tavily",
+    async search(query) {
+      backupCalls += 1;
+      return {
+        query,
+        provider: "tavily",
+        results: [
+          { title: "结果", url: "https://example.com", snippet: "摘要" }
+        ]
+      };
+    }
+  };
+  const response = await new FallbackSearchProvider([
+    failing,
+    empty,
+    backup
+  ]).search("test");
+  assert.equal(response.provider, "tavily");
+  assert.equal(backupCalls, 1);
+});
+
+test("fallback search provider aggregates failures and does not run after abort", async () => {
+  const failing: SearchProvider = {
+    name: "firecrawl",
+    async search() {
+      throw new Error("quota exceeded");
+    }
+  };
+  await assert.rejects(
+    () => new FallbackSearchProvider([failing, failing]).search("test"),
+    /All search providers failed: firecrawl: quota exceeded; firecrawl: quota exceeded/
+  );
+
+  let calls = 0;
+  const counting: SearchProvider = {
+    name: "counting",
+    async search(query) {
+      calls += 1;
+      return { query, provider: "counting", results: [] };
+    }
+  };
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () =>
+      new FallbackSearchProvider([counting]).search("test", {
+        signal: controller.signal
+      })
+  );
+  assert.equal(calls, 0);
 });
 
 test("search service defers provider configuration errors until use", () => {

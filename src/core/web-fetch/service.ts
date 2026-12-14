@@ -1,5 +1,6 @@
 import { normalizeCrawlUrl } from "../../sources";
 import { DeepSeekWebFetchProvider } from "./deepseek";
+import { FallbackWebFetchProvider } from "./fallback";
 import { FirecrawlWebFetchProvider } from "./firecrawl";
 import { HttpWebFetchProvider } from "./http";
 import { TavilyWebFetchProvider } from "./tavily";
@@ -9,32 +10,51 @@ import type {
   WebFetchResult
 } from "./types";
 
-export function createWebFetchProvider(
-  env: NodeJS.ProcessEnv = process.env
+function createSingleWebFetchProvider(
+  name: string,
+  env: NodeJS.ProcessEnv
 ): WebFetchProvider {
-  const configured = env.WEB_FETCH_PROVIDER?.trim().toLowerCase();
-  if (!configured || configured === "http") return new HttpWebFetchProvider();
-  if (configured === "tavily") {
+  if (name === "http") return new HttpWebFetchProvider();
+  if (name === "tavily") {
     if (!env.TAVILY_API_KEY) throw new Error("缺少 TAVILY_API_KEY");
     return new TavilyWebFetchProvider(
       env.TAVILY_API_KEY,
       env.TAVILY_EXTRACT_ENDPOINT
     );
   }
-  if (configured === "deepseek") {
+  if (name === "deepseek") {
     if (!env.DEEPSEEK_API_KEY) throw new Error("缺少 DEEPSEEK_API_KEY");
     return new DeepSeekWebFetchProvider(
       env.DEEPSEEK_API_KEY,
       env.DEEPSEEK_FETCH_ENDPOINT
     );
   }
-  if (configured === "firecrawl") {
+  if (name === "firecrawl") {
     return new FirecrawlWebFetchProvider(
       env.FIRECRAWL_API_KEY,
       env.FIRECRAWL_FETCH_ENDPOINT
     );
   }
-  throw new Error(`未知 Web Fetch Provider: ${configured}`);
+  throw new Error(`未知 Web Fetch Provider: ${name}`);
+}
+
+export function createWebFetchProvider(
+  env: NodeJS.ProcessEnv = process.env
+): WebFetchProvider {
+  const configured = env.WEB_FETCH_PROVIDER?.trim().toLowerCase() ?? "";
+  const names = configured
+    ? configured
+        .split(",")
+        .map((name) => name.trim().toLowerCase())
+        .filter(Boolean)
+    : ["http"];
+  if (names.length === 0) names.push("http");
+  const providers = names.map((name) =>
+    createSingleWebFetchProvider(name, env)
+  );
+  return providers.length === 1
+    ? providers[0]!
+    : new FallbackWebFetchProvider(providers);
 }
 
 export class WebFetchService {

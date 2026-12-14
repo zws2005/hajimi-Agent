@@ -1,38 +1,57 @@
 import { BingSearchProvider } from "./bing";
 import { DeepSeekSearchProvider } from "./deepseek";
 import { DuckDuckGoSearchProvider } from "./duckduckgo";
+import { FallbackSearchProvider } from "./fallback";
 import { FirecrawlSearchProvider } from "./firecrawl";
 import { TavilySearchProvider } from "./tavily";
 import type { SearchOptions, SearchProvider, SearchResponse } from "./types";
 
-export function createSearchProvider(env: NodeJS.ProcessEnv = process.env): SearchProvider {
-  const forced = env.WEB_SEARCH_PROVIDER?.trim().toLowerCase();
-  if (forced === "duckduckgo" || forced === "ddg") return new DuckDuckGoSearchProvider();
-  if (forced === "tavily") {
+function createSingleSearchProvider(
+  name: string,
+  env: NodeJS.ProcessEnv
+): SearchProvider {
+  if (name === "duckduckgo" || name === "ddg") {
+    return new DuckDuckGoSearchProvider();
+  }
+  if (name === "tavily") {
     if (!env.TAVILY_API_KEY) throw new Error("缺少 TAVILY_API_KEY");
     return new TavilySearchProvider(
       env.TAVILY_API_KEY,
       env.TAVILY_SEARCH_ENDPOINT
     );
   }
-  if (forced === "deepseek") {
+  if (name === "deepseek") {
     if (!env.DEEPSEEK_API_KEY) throw new Error("缺少 DEEPSEEK_API_KEY");
     return new DeepSeekSearchProvider(
       env.DEEPSEEK_API_KEY,
       env.DEEPSEEK_SEARCH_ENDPOINT
     );
   }
-  if (forced === "firecrawl") {
+  if (name === "firecrawl") {
     return new FirecrawlSearchProvider(
       env.FIRECRAWL_API_KEY,
       env.FIRECRAWL_SEARCH_ENDPOINT
     );
   }
-  if (forced === "bing") return new BingSearchProvider();
-  if (forced) {
-    throw new Error(`未知 Web Search Provider: ${forced}`);
-  }
-  return new BingSearchProvider();
+  if (name === "bing") return new BingSearchProvider();
+  throw new Error(`未知 Web Search Provider: ${name}`);
+}
+
+export function createSearchProvider(env: NodeJS.ProcessEnv = process.env): SearchProvider {
+  const configured = env.WEB_SEARCH_PROVIDER?.trim().toLowerCase() ?? "";
+  const names = configured
+    ? configured
+        .split(",")
+        .map((name) => name.trim().toLowerCase())
+        .filter(Boolean)
+    : ["bing"];
+  if (names.length === 0) names.push("bing");
+  const providers = names.map((name) =>
+    createSingleSearchProvider(name, env)
+  );
+  return providers.length === 1
+    ? providers[0]!
+    : new FallbackSearchProvider(providers);
 }
 
 export class WebSearchService {

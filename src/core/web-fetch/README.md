@@ -21,6 +21,9 @@ Provider：
 | `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Fetch |
 | `firecrawl` | `WEB_FETCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Scrape |
 
+`WEB_FETCH_PROVIDER` 支持逗号分隔的降级链（如 `firecrawl,tavily`），按顺序
+尝试，前一个报错或返回空正文时自动切换，全部失败则抛出汇总错误。
+
 ```text
 TAVILY_EXTRACT_ENDPOINT=https://api.tavily.com/extract
 DEEPSEEK_FETCH_ENDPOINT=https://api.deepseek.com/v1/tools/fetch

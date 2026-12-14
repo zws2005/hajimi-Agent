@@ -237,7 +237,9 @@ Web Fetch：
 
 为避免配置 LLM Key 后自动产生第三方搜索费用，`tavily`、`deepseek` 和
 `firecrawl` 搜索/抓取后端需要显式设置 `WEB_SEARCH_PROVIDER` 或
-`WEB_FETCH_PROVIDER`。各后端的具体计费和限速以其官方 API 文档为准。
+`WEB_FETCH_PROVIDER`。两个变量都支持逗号分隔的降级链，例如
+`WEB_SEARCH_PROVIDER=firecrawl,tavily`：优先使用 Firecrawl，报错或返回空结果
+时自动切换到 Tavily。各后端的具体计费和限速以其官方 API 文档为准。
 Firecrawl 未配置 Key 时也能以较低限速匿名调用，但建议配置 `FIRECRAWL_API_KEY`。
 
 普通网页通过 `crawl_url` 保存时，如果原生抓取遇到 PDF/二进制响应、反爬验证页

@@ -15,15 +15,16 @@ Web Search 工具和 Provider 适配层。
 选择规则：
 
 ```text
-WEB_SEARCH_PROVIDER 显式指定
+WEB_SEARCH_PROVIDER 显式指定（可用逗号配置降级链，如 firecrawl,tavily）
   ↓
 duckduckgo / tavily / deepseek / firecrawl / bing
   ↓
 未指定时默认 bing
 ```
 
-`tavily` 和 `deepseek` 缺少对应 Key 时会在使用时报错；`firecrawl`
-未配置 Key 时以匿名低限速方式调用。
+配置多个 Provider 时按顺序尝试；前一个报错或返回空结果时自动切换到下一个，
+全部失败则抛出包含各 Provider 错误信息的异常。`tavily` 和 `deepseek` 缺少
+对应 Key 时会在使用时报错；`firecrawl` 未配置 Key 时以匿名低限速方式调用。
 
 可用环境变量：
 

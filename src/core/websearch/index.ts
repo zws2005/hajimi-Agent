@@ -4,5 +4,6 @@ export * from "./deepseek";
 export * from "./duckduckgo";
 export * from "./firecrawl";
 export * from "./tavily";
+export * from "./fallback";
 export * from "./service";
 export * from "./plugin";

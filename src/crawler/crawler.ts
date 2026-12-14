@@ -87,7 +87,11 @@ async function writeCrawlOutput<T>(
 
 function configuredWebFetchFallback(): boolean {
   const configured = process.env.WEB_FETCH_PROVIDER?.trim().toLowerCase();
-  return Boolean(configured && configured !== "http");
+  if (!configured) return false;
+  return configured
+    .split(",")
+    .map((name) => name.trim())
+    .some((name) => Boolean(name && name !== "http"));
 }
 
 function shouldRetryWithWebFetch(error: unknown): boolean {
