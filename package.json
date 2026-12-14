@@ -5,6 +5,7 @@
   "description": "哈吉米-Agent: 可交互、可扩展的多网站网页与评论采集 Agent",
   "scripts": {
     "build": "npm run clean && tsc -p tsconfig.json",
+    "prepare": "npm run build",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "crawl": "npm run build && node dist/src/cli/cli.js",
@@ -32,6 +33,9 @@
     "typescript": "^5.9.3"
   },
   "main": "dist/src/app/index.js",
+  "bin": {
+    "hajimi-agent": "dist/src/cli/bench-cli.js"
+  },
   "directories": {
     "test": "tests"
   },
