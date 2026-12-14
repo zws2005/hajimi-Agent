@@ -34,7 +34,7 @@ const BENCH_IMAGE_MAX_RUN_MS = 30_000;
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT_MS = 6_000;
 
-const IMAGE_TASK_SUFFIX = `本题包含图片附件，图片内容已随用户消息提供。请先查看图片，再结合题目文字作答；图片足以回答时直接给出答案，不要声称无法读取图片。`;
+const IMAGE_TASK_SUFFIX = `本题包含图片附件，图片内容已随用户消息提供。请先查看图片，再结合题目文字作答；图片足以回答时直接给出答案，不要声称无法读取图片。若题目要求查找页面、核对时效信息或图片内容不足以回答，可以正常调用 web_search/web_fetch 检索核实。`;
 const TEXT_ONLY_IMAGE_SUFFIX = `本题包含图片附件，但当前模型无法接收图片内容。请根据题目中的文字信息给出最可能的答案；如果文字信息不足，简要说明缺少哪些信息。`;
 
 class BenchToolRegistry extends ToolRegistry {
@@ -378,11 +378,11 @@ async function main(): Promise<void> {
       ...commonAttempt,
       systemPrompt,
       images,
-      plugins: imageTask ? [] : createBenchPlugins(),
-      maxSteps: imageTask ? 1 : options.maxSteps,
-      maxToolCalls: imageTask ? 0 : BENCH_MAX_TOOL_CALLS,
-      maxRunMs: imageTask ? BENCH_IMAGE_MAX_RUN_MS : BENCH_MAX_RUN_MS,
-      disableTools: imageTask,
+      plugins: createBenchPlugins(),
+      maxSteps: options.maxSteps,
+      maxToolCalls: BENCH_MAX_TOOL_CALLS,
+      maxRunMs: BENCH_MAX_RUN_MS,
+      disableTools: false,
       maxAttempts: imageTask ? 2 : 3,
       attemptTimeoutMs: imageTask ? 15_000 : 20_000
     });

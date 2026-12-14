@@ -341,6 +341,55 @@ test("agent loop attaches user images to the user message", async () => {
   }
 });
 
+test("agent loop keeps user images available while using tools", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-image-tools-test-"));
+  const requests: LlmRequest[] = [];
+  const image = "data:image/png;base64,iVBORw0KGgo=";
+  try {
+    const provider: LlmProvider = {
+      name: "image-tools",
+      async complete(request) {
+        requests.push(request);
+        if (requests.length === 1) {
+          assert.equal(request.tools[0]?.name, "echo");
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
+          };
+        }
+        assert.ok(request.messages.some((message) => message.role === "tool"));
+        return { content: "查到了", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 3,
+      maxToolCalls: 8,
+      userImages: [image],
+      sessionDirectory: directory
+    }).run("根据这张索引图查找资料");
+
+    assert.equal(result.output, "查到了");
+    assert.equal(result.steps, 2);
+    for (const request of requests) {
+      const userMessage = request.messages.find((message) => message.role === "user");
+      assert.deepEqual(userMessage?.images, [image]);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("persists the session when an agent run fails", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fail-test-"));
   try {
