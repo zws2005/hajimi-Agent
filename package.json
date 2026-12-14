@@ -26,9 +26,9 @@
     "node": ">=18.17"
   },
   "dependencies": {
-    "cheerio": "^1.0.0-rc.12",
-    "playwright-core": "^1.49.1",
-    "undici": "^6.29.2"
+    "cheerio": "1.0.0-rc.12",
+    "playwright-core": "1.49.1",
+    "undici": "6.29.2"
   },
   "devDependencies": {
     "@types/node": "^18.19.130",
