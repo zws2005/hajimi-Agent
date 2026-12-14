@@ -276,3 +276,50 @@ test("buildHarnessTrace omits signed attachment links", () => {
   const tool = parseTrace(text).find((line) => line.role === "tool")!;
   assert.deepEqual(tool.arguments, { url: "附件 1" });
 });
+
+test("buildHarnessTrace redacts secrets from content and tool data", () => {
+  const secret = "sk-test-SECRET-123456";
+  const records = buildHarnessTrace({
+    systemPrompt: "系统提示",
+    userPrompt: `调用模型时使用 ${secret} 作为密钥。`,
+    events: [
+      record("2026-12-10T02:00:00.000Z", {
+        type: "assistant/message",
+        message: {
+          role: "assistant",
+          content: `密钥是 ${secret}`,
+          toolCalls: [
+            {
+              id: "c1",
+              name: "web_fetch",
+              arguments: { url: "https://example.org", key: secret }
+            }
+          ]
+        }
+      }),
+      record("2026-12-10T02:00:01.000Z", {
+        type: "tool/result",
+        result: {
+          callId: "c1",
+          name: "web_fetch",
+          content: `请求头包含 ${secret}`,
+          isError: false,
+          durationMs: 3
+        }
+      })
+    ],
+    startedAt: Date.parse("2026-12-10T02:00:00.000Z"),
+    secrets: [secret]
+  });
+  const text = serializeHarnessTrace(records);
+  assert.ok(!text.includes(secret));
+  const lines = parseTrace(text);
+  const user = lines.find((line) => line.role === "user")!;
+  assert.ok(String(user.content).includes("[redacted]"));
+  const tool = lines.find((line) => line.role === "tool")!;
+  assert.deepEqual(tool.arguments, {
+    url: "https://example.org",
+    key: "[redacted]"
+  });
+  assert.ok(String(tool.result).includes("[redacted]"));
+});

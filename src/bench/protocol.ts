@@ -17,7 +17,7 @@ export interface HarnessOutput {
 
 export type HarnessTraceRecord =
   | {
-      role: "system" | "user" | "assistant" | "content";
+      role: "system" | "user" | "context" | "assistant";
       turn: number;
       time: number;
       content: string;
@@ -81,19 +81,41 @@ function redactAttachmentUrls(
   return result;
 }
 
+function redactSecrets(
+  text: string,
+  secrets: readonly string[] | undefined
+): string {
+  if (!secrets?.length) return text;
+  let result = text;
+  for (const secret of secrets) {
+    if (!secret) continue;
+    result = result.split(secret).join("[redacted]");
+  }
+  return result;
+}
+
+function redactText(
+  text: string,
+  links: ReadonlyMap<string, string>,
+  secrets: readonly string[]
+): string {
+  return redactSecrets(redactAttachmentUrls(text, links), secrets);
+}
+
 function redactValue(
   value: unknown,
-  links: ReadonlyMap<string, string>
+  links: ReadonlyMap<string, string>,
+  secrets: readonly string[]
 ): unknown {
-  if (typeof value === "string") return redactAttachmentUrls(value, links);
+  if (typeof value === "string") return redactText(value, links, secrets);
   if (Array.isArray(value)) {
-    return value.map((item) => redactValue(item, links));
+    return value.map((item) => redactValue(item, links, secrets));
   }
   if (value && typeof value === "object") {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [
         key,
-        redactValue(item, links)
+        redactValue(item, links, secrets)
       ])
     );
   }
@@ -110,6 +132,7 @@ export interface BuildTraceOptions {
   userPrompt: string;
   events: readonly SessionRecord[];
   startedAt?: number;
+  secrets?: readonly string[];
 }
 
 /**
@@ -124,6 +147,7 @@ export function buildHarnessTrace(
     ? eventTime(options.events[0]!, startedAt)
     : startedAt;
   const attachmentUrls = extractAttachmentUrls(options.userPrompt);
+  const secrets = options.secrets ?? [];
   const records: HarnessTraceRecord[] = [
     {
       role: "system",
@@ -183,14 +207,15 @@ export function buildHarnessTrace(
         ...record,
         arguments: redactValue(
           record.arguments,
-          attachmentUrls
+          attachmentUrls,
+          secrets
         ) as Record<string, unknown>,
-        result: redactAttachmentUrls(record.result, attachmentUrls)
+        result: redactText(record.result, attachmentUrls, secrets)
       };
     }
     return {
       ...record,
-      content: redactAttachmentUrls(record.content, attachmentUrls)
+      content: redactText(record.content, attachmentUrls, secrets)
     };
   });
 }
@@ -346,7 +371,7 @@ export async function collectHarnessOutputs(
     } catch {
       continue;
     }
-    if (!info.isFile() || info.size <= 0) continue;
+    if (!info.isFile()) continue;
     if (totalBytes + info.size > MAX_TOTAL_OUTPUT_BYTES) continue;
     const relative = path.relative(cwd, file).split(path.sep).join("/");
     if (!relative || relative.startsWith("../") || path.isAbsolute(relative)) {

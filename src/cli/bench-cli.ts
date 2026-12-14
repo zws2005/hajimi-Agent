@@ -8,6 +8,8 @@ import {
   collectHarnessOutputs,
   serializeHarnessTrace
 } from "../bench/protocol";
+import { installProxyDispatcher } from "../bench/proxy";
+import { registerWorkspaceTools } from "../bench/tools";
 import { ToolRegistry } from "../core/agent";
 import { AgentLoop } from "../core/agent-loop";
 import { OpenAiCompatibleProvider } from "../core/llm";
@@ -28,6 +30,11 @@ const BENCH_MAX_TOOL_CALLS = 8;
 
 class BenchToolRegistry extends ToolRegistry {
   private calls = 0;
+
+  constructor(cwd: string) {
+    super();
+    registerWorkspaceTools(this, cwd);
+  }
 
   override async execute(
     call: Parameters<ToolRegistry["execute"]>[0],
@@ -59,7 +66,8 @@ const HARNESS_MODE_PROMPT = `你正在以非交互方式完成一个信息查证
 6. 遇到“最早提出者”“首创”“起源”类问题，尤其是题目把多个说法用空格、顿号或“和”并列时，必须拆开每个子说法，分别检索“子说法 + 最早/提出/时间”，查清各自的首发作品和日期，再取日期最早的那个子说法的提出者作为答案；不要按整体说法走红的时间判断，也不要因为某人更出名或媒体更多归功于他而改变结论。锁定姓名后，必须再单独检索一次“姓名 + 学历/毕业院校/本科”，不能只依赖时间线搜索的结果；答案第一句写“最早者：姓名，学历（院校/专业）”，并写明其首发日期。
 7. 回答“学历”“毕业院校”类问题时，优先查百度百科、本人主页、人物访谈或新闻人物稿、“如何评价某人”类问答，给出已毕业的学历层次和院校；区分“在读”与“已毕业”。检索时带上人物身份或领域（如“姓名 + 健身博主 + 学历 毕业院校”“姓名 + 作家 + 毕业院校”），不要只堆“学历 大学”这类泛词；优先打开标题含“发家史”“人物稿”“如何评价”“哪所大学”的结果和知乎回答，不要只抓百度百科。公开资料只写“留美”“留学”时，继续查具体学校、专业和学位（包括知乎、贴吧、头条号、社交账号等非百科来源），不要把留学年限当作学历答案。学历结论必须写出具体院校名称；只写“海外本科”“美国高校本科”“留美八年”视为未完成，必须换关键词继续检索（如“姓名 + 身份 + 毕业院校”“姓名 + 大学 + 知乎”），至少查两类不同来源，仍无校名才可写“院校未公开”；查到院校后直接写入结论，不要再用“未公开”“无法核实”之类措辞弱化已查到的信息。
 8. 回答日期、时刻、时区类问题时，以官方通报原文为准；原文同时给出两个时区时，直接采用题目所要求时区的数值，不要自行二次换算。涉及金额时先确认单位（千美元/百万美元/美元）再作答。
-9. 不要提到跑分、harness、评测协议或内部实现。`;
+9. 不要提到跑分、harness、评测协议或内部实现。
+10. 题目要求写出文件或生成报告时，必须用 write_file 把完整内容写入启动目录下的相对路径（如 answer.txt、reports/result.csv），不要只在答案里粘贴内容；写完后再给出最终答案并注明文件路径。`;
 
 const EDUCATION_QUESTION_PATTERN = /学历|毕业院校|哪所大学|什么大学|毕业于|哪所学校/;
 
@@ -161,7 +169,7 @@ function createBenchPlugins() {
 interface BenchOptions {
   baseUrl?: string;
   apiKey?: string;
-  model?: string;
+  model: string;
   maxSteps: number;
   prompt: string;
 }
@@ -170,6 +178,17 @@ function parsePositiveInteger(value: string | undefined, fallback: number): numb
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(50, Math.max(1, Math.trunc(parsed)));
+}
+
+function resolveModel(env: NodeJS.ProcessEnv, cliModel?: string): string {
+  return (
+    cliModel?.trim() ||
+    env.HAJIMI_BENCH_MODEL?.trim() ||
+    env.MODEL_NAME?.trim() ||
+    env.MODEL?.trim() ||
+    env.DEEPSEEK_MODEL?.trim() ||
+    DEFAULT_MODEL
+  );
 }
 
 function parseArgs(args: readonly string[], env: NodeJS.ProcessEnv): BenchOptions {
@@ -216,7 +235,7 @@ function parseArgs(args: readonly string[], env: NodeJS.ProcessEnv): BenchOption
   return {
     baseUrl: (baseUrl ?? env.HAJIMI_BENCH_BASE_URL)?.trim() || undefined,
     apiKey: (apiKey ?? env.HAJIMI_BENCH_API_KEY)?.trim() || undefined,
-    model: (model ?? env.HAJIMI_BENCH_MODEL ?? env.DEEPSEEK_MODEL)?.trim() || DEFAULT_MODEL,
+    model: resolveModel(env, model),
     maxSteps,
     prompt: promptParts.join(" ")
   };
@@ -233,7 +252,7 @@ function normalizeBaseUrl(raw: string): string {
 function redact(text: string, secrets: readonly (string | undefined)[]): string {
   let result = text;
   for (const secret of secrets) {
-    if (!secret || secret.length < 4) continue;
+    if (!secret) continue;
     result = result.split(secret).join("[redacted]");
   }
   return result;
@@ -256,106 +275,113 @@ async function main(): Promise<void> {
 
   loadEnvFile();
   const options = parseArgs(process.argv.slice(2), process.env);
+  if (!options.prompt || !options.baseUrl || !options.apiKey) {
+    const missing = [
+      options.prompt ? undefined : "prompt",
+      options.baseUrl ? undefined : "--baseurl",
+      options.apiKey ? undefined : "--key"
+    ].filter(Boolean);
+    process.stderr.write(
+      `[bench] missing required arguments: ${missing.join(", ")}\n`
+    );
+    process.exit(2);
+  }
+
+  installProxyDispatcher();
   const cwd = process.cwd();
   const tracePath = path.resolve(cwd, ".hajimi-trace.jsonl");
   const startedAt = Date.now();
   const events: SessionRecord[] = [];
   const secrets = [options.apiKey];
-  let systemPrompt = "哈吉米-Agent 跑分适配器";
+  const systemPrompt = HARNESS_MODE_PROMPT;
   let answer = "";
 
   try {
-    if (!options.prompt) {
-      answer = "没有收到任务 prompt。";
-    } else if (!options.baseUrl || !options.apiKey) {
-      answer = "适配器启动参数缺少 --baseurl 或 --key，无法调用模型。";
-    } else {
-      systemPrompt = HARNESS_MODE_PROMPT;
-      const baseUrl = normalizeBaseUrl(options.baseUrl);
-      const provider = new OpenAiCompatibleProvider({
-        name: "bench",
-        apiKey: options.apiKey,
-        baseUrl,
-        model: options.model!
-      });
-      process.stderr.write(
-        `[bench] model=${options.model} promptChars=${options.prompt.length}\n`
-      );
+    const baseUrl = normalizeBaseUrl(options.baseUrl);
+    const provider = new OpenAiCompatibleProvider({
+      name: "bench",
+      apiKey: options.apiKey,
+      baseUrl,
+      model: options.model
+    });
+    process.stderr.write(
+      `[bench] model=${options.model} promptChars=${options.prompt.length}\n`
+    );
 
-      const loop = new AgentLoop({
-        provider,
-        tools: new BenchToolRegistry(),
-        systemPrompt,
-        plugins: createBenchPlugins(),
-        maxSteps: options.maxSteps,
-        sessionDirectory: path.resolve(
-          __dirname,
-          "../../..",
-          "data",
-          "agent-sessions"
-        ),
-        onEvent: (event) => {
-          events.push(event);
-        }
-      });
-      const result = await loop.run(options.prompt);
-      answer = result.output;
-      process.stderr.write(
-        `[bench] steps=${result.steps} tokens=${result.usage.totalTokens}\n`
-      );
+    const loop = new AgentLoop({
+      provider,
+      tools: new BenchToolRegistry(cwd),
+      systemPrompt,
+      plugins: createBenchPlugins(),
+      maxSteps: options.maxSteps,
+      sessionDirectory: path.resolve(
+        __dirname,
+        "../../..",
+        "data",
+        "agent-sessions"
+      ),
+      onEvent: (event) => {
+        events.push(event);
+      }
+    });
+    const result = await loop.run(options.prompt);
+    answer = result.output;
+    process.stderr.write(
+      `[bench] steps=${result.steps} tokens=${result.usage.totalTokens}\n`
+    );
 
-      if (isFocusedEducationQuestion(options.prompt)) {
-        try {
-          const verifier = new AgentLoop({
-            provider,
-            tools: new BenchToolRegistry(),
-            systemPrompt: EDUCATION_VERIFIER_PROMPT,
-            plugins: createBenchPlugins(),
-            maxSteps: 6,
-            sessionDirectory: path.resolve(
-              __dirname,
-              "../../..",
-              "data",
-              "agent-sessions"
-            ),
-            onEvent: (event) => {
-              events.push(event);
-            }
-          });
-          const verification = await verifier.run(
-            `题目：${options.prompt}\n初步答案：${answer}`
-          );
-          const parsed = parseEducationVerification(verification.output);
-          if (parsed && schoolIsGrounded(parsed, verification.messages)) {
-            answer = composeEducationAnswer(parsed, options.prompt);
-            process.stderr.write(
-              `[bench] education verified: ${parsed.school}\n`
-            );
-          } else {
-            process.stderr.write("[bench] education verification rejected\n");
+    if (isFocusedEducationQuestion(options.prompt)) {
+      try {
+        const verifier = new AgentLoop({
+          provider,
+          tools: new BenchToolRegistry(cwd),
+          systemPrompt: EDUCATION_VERIFIER_PROMPT,
+          plugins: createBenchPlugins(),
+          maxSteps: 6,
+          sessionDirectory: path.resolve(
+            __dirname,
+            "../../..",
+            "data",
+            "agent-sessions"
+          ),
+          onEvent: (event) => {
+            events.push(event);
           }
+        });
+        const verification = await verifier.run(
+          `题目：${options.prompt}\n初步答案：${answer}`
+        );
+        const parsed = parseEducationVerification(verification.output);
+        if (parsed && schoolIsGrounded(parsed, verification.messages)) {
+          answer = composeEducationAnswer(parsed, options.prompt);
           process.stderr.write(
-            `[bench] verify steps=${verification.steps} tokens=${verification.usage.totalTokens}\n`
+            `[bench] education verified: ${parsed.school}\n`
           );
-        } catch (error) {
-          process.stderr.write(
-            `[bench] verify failed: ${redact(errorMessage(error), secrets)}\n`
-          );
+        } else {
+          process.stderr.write("[bench] education verification rejected\n");
         }
+        process.stderr.write(
+          `[bench] verify steps=${verification.steps} tokens=${verification.usage.totalTokens}\n`
+        );
+      } catch (error) {
+        process.stderr.write(
+          `[bench] verify failed: ${redact(errorMessage(error), secrets)}\n`
+        );
       }
     }
   } catch (error) {
     const message = redact(errorMessage(error), secrets);
     process.stderr.write(`[bench] agent failed: ${message}\n`);
-    answer = `任务执行失败：${message}`;
+    process.exit(1);
   }
 
   answer = redact(answer, secrets);
   const records = buildHarnessTrace({
     systemPrompt,
-    userPrompt: options.prompt || "(empty prompt)",
+    userPrompt: options.prompt,
     events,
-    startedAt
+    startedAt,
+    secrets
   });
   try {
     await writeFile(tracePath, serializeHarnessTrace(records), "utf8");
@@ -363,6 +389,7 @@ async function main(): Promise<void> {
     process.stderr.write(
       `[bench] failed to write trace: ${redact(errorMessage(error), secrets)}\n`
     );
+    process.exit(1);
   }
 
   const outputs = await collectHarnessOutputs(cwd, [tracePath]);
