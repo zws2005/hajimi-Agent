@@ -112,7 +112,7 @@ test("buildHarnessTrace follows the harness role and field schema", () => {
     system: ["seq", "turn", "time", "role", "content"],
     user: ["seq", "turn", "time", "role", "content"],
     assistant: ["seq", "turn", "time", "role", "content"],
-    content: ["seq", "turn", "time", "role", "content", "source"],
+    context: ["seq", "turn", "time", "role", "content", "source"],
     tool: ["seq", "turn", "time", "end_time", "role", "name", "arguments", "result"]
   };
   lines.forEach((line, index) => {
@@ -125,7 +125,7 @@ test("buildHarnessTrace follows the harness role and field schema", () => {
     if (role === "system") {
       assert.equal(line.turn, 0);
     } else {
-      assert.ok((line.turn as number) >= 1);
+      assert.equal(line.turn, 1);
     }
     if (role === "tool") {
       assert.ok(typeof line.name === "string" && line.name.length > 0);

@@ -165,22 +165,20 @@ export function buildHarnessTrace(
       )
     }
   ];
-  const pending = new Map<string, { call: ToolCall; turn: number }>();
-  let step = 0;
+  const pending = new Map<string, ToolCall>();
   let lastTime = firstTime;
 
   for (const event of options.events) {
     const time = Math.max(lastTime, eventTime(event, lastTime));
     lastTime = time;
     if (event.type === "assistant/message") {
-      step += 1;
       for (const call of event.message.toolCalls ?? []) {
-        pending.set(call.id, { call, turn: step });
+        pending.set(call.id, call);
       }
       if (event.message.content.trim()) {
         records.push({
           role: "assistant",
-          turn: step,
+          turn: 1,
           time,
           content: event.message.content
         });
@@ -188,15 +186,15 @@ export function buildHarnessTrace(
       continue;
     }
     if (event.type === "tool/result") {
-      const match = pending.get(event.result.callId);
+      const call = pending.get(event.result.callId);
       pending.delete(event.result.callId);
       records.push({
         role: "tool",
-        turn: match?.turn ?? Math.max(1, step),
+        turn: 1,
         time,
         end_time: time + Math.max(0, Math.trunc(event.result.durationMs)),
-        name: nonEmpty(event.result.name || match?.call.name || "", "unknown_tool"),
-        arguments: match?.call.arguments ?? {},
+        name: nonEmpty(event.result.name || call?.name || "", "unknown_tool"),
+        arguments: call?.arguments ?? {},
         result: nonEmpty(event.result.content, "(empty tool result)")
       });
     }
