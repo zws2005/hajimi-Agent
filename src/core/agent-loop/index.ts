@@ -18,6 +18,12 @@ export interface AgentLoopOptions {
   history?: readonly ChatMessage[];
   /** Approximate character budget for prior conversation sent to the model. */
   historyCharBudget?: number;
+  /** Maximum tool calls before a final answer is forced. */
+  maxToolCalls?: number;
+  /** Wall-clock budget for tool use before a final answer is forced. */
+  maxRunMs?: number;
+  /** Expose no tools to the model. */
+  disableTools?: boolean;
 }
 
 export interface AgentRunResult {
@@ -111,6 +117,9 @@ export class AgentLoop {
   private readonly plugins: readonly AgentPlugin[];
   private readonly history: readonly ChatMessage[];
   private readonly historyCharBudget: number;
+  private readonly maxToolCalls: number;
+  private readonly maxRunMs?: number;
+  private readonly disableTools: boolean;
 
   constructor(options: AgentLoopOptions) {
     this.provider = options.provider;
@@ -125,6 +134,15 @@ export class AgentLoop {
       0,
       Math.round(options.historyCharBudget ?? DEFAULT_HISTORY_CHAR_BUDGET)
     );
+    this.maxToolCalls = Math.max(
+      0,
+      Math.floor(options.maxToolCalls ?? Number.POSITIVE_INFINITY)
+    );
+    this.maxRunMs =
+      options.maxRunMs !== undefined && options.maxRunMs > 0
+        ? options.maxRunMs
+        : undefined;
+    this.disableTools = options.disableTools ?? false;
   }
 
   async run(
@@ -163,11 +181,24 @@ export class AgentLoop {
     session.append({ type: "user/message", message: userMessage });
 
     let persisted = false;
+    const runStartedAt = Date.now();
+    const deadline =
+      this.maxRunMs !== undefined ? runStartedAt + this.maxRunMs : undefined;
+    const timeExpired = (): boolean =>
+      deadline !== undefined && Date.now() >= deadline;
+    let stepsUsed = 0;
+    let toolCallsUsed = 0;
+    let stopReason = "已达到工具调用步数上限";
     try {
       await plugins.setup(this.plugins);
 
       for (let step = 1; step <= this.maxSteps; step += 1) {
         if (signal.aborted) throw new Error("agent run cancelled");
+        stepsUsed = step;
+        if (timeExpired()) {
+          stopReason = "已达到本次任务的时间预算";
+          break;
+        }
         const hookResults = await plugins.emit("before-step", {
           step,
           turnId,
@@ -177,7 +208,7 @@ export class AgentLoop {
 
         const response = await this.provider.complete({
           messages,
-          tools: this.tools.schemas(),
+          tools: this.disableTools ? [] : this.tools.schemas(),
           signal
         });
         accumulateUsage(response);
@@ -213,6 +244,18 @@ export class AgentLoop {
         for (const call of response.toolCalls) {
           session.append({ type: "tool/call", call });
         }
+        if (timeExpired() || toolCallsUsed >= this.maxToolCalls) {
+          stopReason = timeExpired()
+            ? "已达到本次任务的时间预算"
+            : "已达到工具调用数量上限";
+          this.appendSkippedToolResults(
+            response.toolCalls,
+            messages,
+            session,
+            stopReason
+          );
+          break;
+        }
         const results = await Promise.all(
           response.toolCalls.map((call) =>
             this.executeCall(
@@ -238,13 +281,18 @@ export class AgentLoop {
           });
           await plugins.emit("after-tool", { call, result, turnId, step });
         }
+        toolCallsUsed += response.toolCalls.length;
+        if (toolCallsUsed >= this.maxToolCalls) {
+          stopReason = "已达到工具调用数量上限";
+          break;
+        }
       }
 
       if (signal.aborted) throw new Error("agent run cancelled");
       const summaryInstruction: ChatMessage = {
         role: "user",
         content:
-          "已达到工具调用步数上限。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。"
+          `${stopReason}。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。`
       };
       const summaryResponse = await this.provider.complete({
         messages: [...messages, summaryInstruction],
@@ -254,7 +302,7 @@ export class AgentLoop {
       accumulateUsage(summaryResponse);
       const summary = summaryResponse.content.trim()
         ? summaryResponse.content
-        : "已达到工具调用步数上限，未能生成最终总结。";
+        : `${stopReason}，未能生成最终总结。`;
       const assistant: ChatMessage = { role: "assistant", content: summary };
       messages.push(assistant);
       session.append({ type: "assistant/message", message: assistant });
@@ -262,15 +310,15 @@ export class AgentLoop {
         type: "turn/end",
         turnId,
         output: summary,
-        steps: this.maxSteps,
+        steps: stepsUsed,
         usage: { ...usage }
       });
-      await plugins.emit("after-turn", { output: summary, steps: this.maxSteps, turnId });
+      await plugins.emit("after-turn", { output: summary, steps: stepsUsed, turnId });
       const logPath = await session.persist(this.sessionDirectory);
       persisted = true;
       return {
         output: summary,
-        steps: this.maxSteps,
+        steps: stepsUsed,
         session,
         logPath,
         messages,
@@ -283,6 +331,30 @@ export class AgentLoop {
       throw error;
     } finally {
       await plugins.dispose();
+    }
+  }
+
+  private appendSkippedToolResults(
+    calls: readonly ToolCall[],
+    messages: ChatMessage[],
+    session: SessionLog,
+    reason: string
+  ): void {
+    for (const call of calls) {
+      const result: ToolExecutionResult = {
+        callId: call.id,
+        name: call.name,
+        content: `${reason}，未执行该工具调用。`,
+        isError: true,
+        durationMs: 0
+      };
+      session.append({ type: "tool/result", result });
+      messages.push({
+        role: "tool",
+        content: result.content,
+        toolCallId: call.id,
+        name: call.name
+      });
     }
   }
 

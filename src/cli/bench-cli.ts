@@ -18,7 +18,7 @@ import { createWebSearchPlugin } from "../core/websearch";
 import type { SessionRecord } from "../core/session/types";
 
 const DEFAULT_MODEL = "deepseek-chat";
-const DEFAULT_MAX_STEPS = 10;
+const DEFAULT_MAX_STEPS = 8;
 
 const BENCH_SEARCH_MAX_RESULTS = 4;
 const BENCH_SEARCH_LIMIT = 8;
@@ -26,6 +26,10 @@ const BENCH_SEARCH_RESULT_CHARS = 6_000;
 const BENCH_FETCH_MAX_CHARS = 8_000;
 const BENCH_FETCH_RESULT_CHARS = 10_000;
 const BENCH_MAX_TOOL_CALLS = 8;
+const BENCH_MAX_RUN_MS = 140_000;
+const BENCH_IMAGE_MAX_RUN_MS = 45_000;
+
+const IMAGE_TASK_SUFFIX = `本题包含图片附件。你无法查看图片内容；不要调用工具，直接根据题目中的文字信息给出最可能的答案；如果文字信息不足，明确说明无法读取图片。`;
 
 class BenchToolRegistry extends ToolRegistry {
   private calls = 0;
@@ -166,6 +170,10 @@ function normalizeBaseUrl(raw: string): string {
     : trimmed;
 }
 
+function hasImageAttachment(prompt: string): boolean {
+  return /!\[[^\]]*\]\([^)\s]+\)/.test(prompt);
+}
+
 function redact(text: string, secrets: readonly (string | undefined)[]): string {
   let result = text;
   for (const secret of secrets) {
@@ -210,7 +218,10 @@ async function main(): Promise<void> {
   const startedAt = Date.now();
   const events: SessionRecord[] = [];
   const secrets = [options.apiKey];
-  const systemPrompt = HARNESS_MODE_PROMPT;
+  const imageTask = hasImageAttachment(options.prompt);
+  const systemPrompt = imageTask
+    ? `${HARNESS_MODE_PROMPT}\n\n${IMAGE_TASK_SUFFIX}`
+    : HARNESS_MODE_PROMPT;
   let answer = "";
 
   try {
@@ -220,8 +231,8 @@ async function main(): Promise<void> {
       apiKey: options.apiKey,
       baseUrl,
       model: options.model,
-      maxAttempts: 3,
-      attemptTimeoutMs: 20_000,
+      maxAttempts: imageTask ? 2 : 3,
+      attemptTimeoutMs: imageTask ? 15_000 : 20_000,
       onRetry: (info) => {
         process.stderr.write(
           `[bench] model retry ${info.attempt}/${info.maxAttempts} (${info.reason})\n`
@@ -229,15 +240,18 @@ async function main(): Promise<void> {
       }
     });
     process.stderr.write(
-      `[bench] model=${options.model} promptChars=${options.prompt.length}\n`
+      `[bench] model=${options.model} mode=${imageTask ? "image" : "text"} promptChars=${options.prompt.length}\n`
     );
 
     const loop = new AgentLoop({
       provider,
       tools: new BenchToolRegistry(cwd),
       systemPrompt,
-      plugins: createBenchPlugins(),
-      maxSteps: options.maxSteps,
+      plugins: imageTask ? [] : createBenchPlugins(),
+      maxSteps: imageTask ? 1 : options.maxSteps,
+      maxToolCalls: imageTask ? 0 : BENCH_MAX_TOOL_CALLS,
+      maxRunMs: imageTask ? BENCH_IMAGE_MAX_RUN_MS : BENCH_MAX_RUN_MS,
+      disableTools: imageTask,
       sessionDirectory: path.resolve(
         __dirname,
         "../../..",

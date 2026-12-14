@@ -224,6 +224,93 @@ test("agent loop asks for a final summary when it reaches the maximum steps", as
 });
 
 
+test("agent loop stops at the tool-call budget and forces a final answer", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-tool-budget-test-"));
+  const requests: LlmRequest[] = [];
+  try {
+    const provider: LlmProvider = {
+      name: "tool-budget",
+      async complete(request) {
+        requests.push(request);
+        if (request.tools.length === 0) {
+          return { content: "预算用完后的总结", toolCalls: [] };
+        }
+        return {
+          content: "",
+          toolCalls: [
+            { id: `call-${requests.length}-a`, name: "echo", arguments: { text: "a" } },
+            { id: `call-${requests.length}-b`, name: "echo", arguments: { text: "b" } }
+          ]
+        };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 8,
+      maxToolCalls: 2,
+      sessionDirectory: directory
+    }).run("use the tools");
+
+    assert.equal(result.output, "预算用完后的总结");
+    assert.equal(result.steps, 1);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0]?.tools.length, 1);
+    assert.equal(requests[1]?.tools.length, 0);
+    assert.equal(
+      result.session.records.filter((record) => record.type === "tool/result").length,
+      2
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop can run without exposing tools", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-no-tools-test-"));
+  let exposedTools: number | undefined;
+  try {
+    const provider: LlmProvider = {
+      name: "no-tools",
+      async complete(request) {
+        exposedTools = request.tools.length;
+        return { content: "直接回答", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 3,
+      disableTools: true,
+      sessionDirectory: directory
+    }).run("图片题");
+
+    assert.equal(result.output, "直接回答");
+    assert.equal(result.steps, 1);
+    assert.equal(exposedTools, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("persists the session when an agent run fails", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fail-test-"));
   try {
