@@ -225,6 +225,7 @@ Web Search：
 | `tavily` | `WEB_SEARCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Search API |
 | `deepseek` | `WEB_SEARCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Search API |
 | `firecrawl` | `WEB_SEARCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Search API，中文搜索效果好 |
+| `serper` | `WEB_SEARCH_PROVIDER=serper` + `SERPER_API_KEY` | Serper Google Search API |
 
 Web Fetch：
 
@@ -234,9 +235,10 @@ Web Fetch：
 | `tavily` | `WEB_FETCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Extract API |
 | `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Fetch API |
 | `firecrawl` | `WEB_FETCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Scrape API，返回 Markdown |
+| `serper` | `WEB_FETCH_PROVIDER=serper` + `SERPER_API_KEY` | Serper Scrape API，返回正文、Markdown 和页面元数据 |
 
-为避免配置 LLM Key 后自动产生第三方搜索费用，`tavily`、`deepseek` 和
-`firecrawl` 搜索/抓取后端需要显式设置 `WEB_SEARCH_PROVIDER` 或
+为避免配置 LLM Key 后自动产生第三方搜索费用，`tavily`、`deepseek`、
+`firecrawl` 和 `serper` 搜索/抓取后端需要显式设置 `WEB_SEARCH_PROVIDER` 或
 `WEB_FETCH_PROVIDER`。两个变量都支持逗号分隔的降级链，例如
 `WEB_SEARCH_PROVIDER=firecrawl,tavily`：优先使用 Firecrawl，报错或返回空结果
 时自动切换到 Tavily。各后端的具体计费和限速以其官方 API 文档为准。
@@ -261,6 +263,11 @@ export WEB_FETCH_PROVIDER=deepseek
 export FIRECRAWL_API_KEY="fc-..."
 export WEB_SEARCH_PROVIDER=firecrawl
 export WEB_FETCH_PROVIDER=firecrawl
+
+# Serper Google Search + Scrape
+export SERPER_API_KEY="..."
+export WEB_SEARCH_PROVIDER=serper
+export WEB_FETCH_PROVIDER=serper
 ```
 
 Firecrawl 免费额度约为每月 1,000 credits（一次 search 约 2 credits，

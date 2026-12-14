@@ -5,6 +5,7 @@ import {
   DeepSeekSearchProvider,
   FallbackSearchProvider,
   FirecrawlSearchProvider,
+  SerperSearchProvider,
   TavilySearchProvider,
   WebSearchService,
   createSearchProvider,
@@ -161,6 +162,66 @@ test("Firecrawl provider reports API errors", async () => {
   );
 });
 
+test("Serper provider uses X-API-KEY and maps organic results", async () => {
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-api-key"), "serper-test");
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        answerBox: { answer: "Serper answer" },
+        organic: [
+          {
+            title: "Serper result",
+            link: "https://example.com/serper",
+            snippet: "search snippet",
+            date: "2026-12-01",
+            source: "Example"
+          },
+          { title: "", link: "https://example.com/skip", snippet: "" }
+        ]
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const response = await new SerperSearchProvider(
+    "serper-test",
+    "https://google.serper.dev/search",
+    fakeFetch
+  ).search("test", { limit: 3, timeRange: "week" });
+  assert.deepEqual(requestBody, { q: "test", num: 3, tbs: "qdr:w" });
+  assert.equal(response.provider, "serper");
+  assert.equal(response.answer, "Serper answer");
+  assert.deepEqual(response.results, [
+    {
+      title: "Serper result",
+      url: "https://example.com/serper",
+      snippet: "search snippet",
+      siteName: "Example",
+      publishedDate: "2026-12-01"
+    }
+  ]);
+});
+
+test("Serper provider reports API errors", async () => {
+  const fakeFetch = (async () =>
+    new Response(
+      JSON.stringify({ message: "Unauthorized.", statusCode: 403 }),
+      { status: 403, headers: { "content-type": "application/json" } }
+    )) as typeof fetch;
+  await assert.rejects(
+    () =>
+      new SerperSearchProvider(
+        "serper-bad",
+        "https://google.serper.dev/search",
+        fakeFetch
+      ).search("test"),
+    /Serper search HTTP 403: Unauthorized\./
+  );
+});
+
 test("search provider selection requires an explicit paid provider", () => {
   assert.equal(
     createSearchProvider({
@@ -186,6 +247,17 @@ test("search provider selection requires an explicit paid provider", () => {
   assert.equal(
     createSearchProvider({ WEB_SEARCH_PROVIDER: "firecrawl" }).name,
     "firecrawl"
+  );
+  assert.equal(
+    createSearchProvider({
+      WEB_SEARCH_PROVIDER: "serper",
+      SERPER_API_KEY: "serper-test"
+    }).name,
+    "serper"
+  );
+  assert.throws(
+    () => createSearchProvider({ WEB_SEARCH_PROVIDER: "serper" }),
+    /SERPER_API_KEY/
   );
   assert.throws(
     () => createSearchProvider({ WEB_SEARCH_PROVIDER: "deepseek" }),

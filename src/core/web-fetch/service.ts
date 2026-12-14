@@ -3,6 +3,7 @@ import { DeepSeekWebFetchProvider } from "./deepseek";
 import { FallbackWebFetchProvider } from "./fallback";
 import { FirecrawlWebFetchProvider } from "./firecrawl";
 import { HttpWebFetchProvider } from "./http";
+import { SerperWebFetchProvider } from "./serper";
 import { TavilyWebFetchProvider } from "./tavily";
 import type {
   WebFetchOptions,
@@ -33,6 +34,13 @@ function createSingleWebFetchProvider(
     return new FirecrawlWebFetchProvider(
       env.FIRECRAWL_API_KEY,
       env.FIRECRAWL_FETCH_ENDPOINT
+    );
+  }
+  if (name === "serper") {
+    if (!env.SERPER_API_KEY) throw new Error("缺少 SERPER_API_KEY");
+    return new SerperWebFetchProvider(
+      env.SERPER_API_KEY,
+      env.SERPER_FETCH_ENDPOINT
     );
   }
   throw new Error(`未知 Web Fetch Provider: ${name}`);

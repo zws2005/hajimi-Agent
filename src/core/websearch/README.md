@@ -11,20 +11,22 @@ Web Search 工具和 Provider 适配层。
 | `tavily` | 是 | 仅显式选择 |
 | `deepseek` | 是 | 仅显式选择 |
 | `firecrawl` | 否（建议配置） | 仅显式选择 |
+| `serper` | 是 | 仅显式选择 |
 
 选择规则：
 
 ```text
 WEB_SEARCH_PROVIDER 显式指定（可用逗号配置降级链，如 firecrawl,tavily）
   ↓
-duckduckgo / tavily / deepseek / firecrawl / bing
+duckduckgo / tavily / deepseek / firecrawl / serper / bing
   ↓
 未指定时默认 bing
 ```
 
 配置多个 Provider 时按顺序尝试；前一个报错或返回空结果时自动切换到下一个，
 全部失败则抛出包含各 Provider 错误信息的异常。`tavily` 和 `deepseek` 缺少
-对应 Key 时会在使用时报错；`firecrawl` 未配置 Key 时以匿名低限速方式调用。
+对应 Key 时会在使用时报错；`serper` 同样必须配置 `SERPER_API_KEY`；
+`firecrawl` 未配置 Key 时以匿名低限速方式调用。
 
 可用环境变量：
 
@@ -33,10 +35,12 @@ WEB_SEARCH_PROVIDER=bing
 TAVILY_API_KEY=
 DEEPSEEK_API_KEY=
 FIRECRAWL_API_KEY=
+SERPER_API_KEY=
 # 可选端点覆盖
 TAVILY_SEARCH_ENDPOINT=https://api.tavily.com/search
 DEEPSEEK_SEARCH_ENDPOINT=https://api.deepseek.com/v1/tools/search
 FIRECRAWL_SEARCH_ENDPOINT=https://api.firecrawl.dev/v2/search
+SERPER_SEARCH_ENDPOINT=https://google.serper.dev/search
 ```
 
 ## Agent 工具

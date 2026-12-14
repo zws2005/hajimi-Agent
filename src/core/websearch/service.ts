@@ -3,6 +3,7 @@ import { DeepSeekSearchProvider } from "./deepseek";
 import { DuckDuckGoSearchProvider } from "./duckduckgo";
 import { FallbackSearchProvider } from "./fallback";
 import { FirecrawlSearchProvider } from "./firecrawl";
+import { SerperSearchProvider } from "./serper";
 import { TavilySearchProvider } from "./tavily";
 import type { SearchOptions, SearchProvider, SearchResponse } from "./types";
 
@@ -31,6 +32,13 @@ function createSingleSearchProvider(
     return new FirecrawlSearchProvider(
       env.FIRECRAWL_API_KEY,
       env.FIRECRAWL_SEARCH_ENDPOINT
+    );
+  }
+  if (name === "serper") {
+    if (!env.SERPER_API_KEY) throw new Error("缺少 SERPER_API_KEY");
+    return new SerperSearchProvider(
+      env.SERPER_API_KEY,
+      env.SERPER_SEARCH_ENDPOINT
     );
   }
   if (name === "bing") return new BingSearchProvider();

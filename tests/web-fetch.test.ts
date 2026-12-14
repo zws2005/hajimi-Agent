@@ -7,6 +7,7 @@ import {
   FallbackWebFetchProvider,
   FirecrawlWebFetchProvider,
   HttpWebFetchProvider,
+  SerperWebFetchProvider,
   TavilyWebFetchProvider,
   WebFetchService,
   type WebFetchProvider,
@@ -117,6 +118,17 @@ test("web-fetch supports provider selection and custom providers", async () => {
   assert.equal(
     createWebFetchProvider({ WEB_FETCH_PROVIDER: "firecrawl" }).name,
     "firecrawl"
+  );
+  assert.equal(
+    createWebFetchProvider({
+      WEB_FETCH_PROVIDER: "serper",
+      SERPER_API_KEY: "serper-test"
+    }).name,
+    "serper"
+  );
+  assert.throws(
+    () => createWebFetchProvider({ WEB_FETCH_PROVIDER: "serper" }),
+    /SERPER_API_KEY/
   );
 
   let requestedUrl = "";
@@ -305,6 +317,87 @@ test("Firecrawl web-fetch truncates and reports API errors", async () => {
         errorFetch
       ).fetch("https://example.com/article"),
     /Firecrawl scrape HTTP 429: Rate limit exceeded/
+  );
+});
+
+test("Serper web-fetch provider maps scrape markdown and metadata", async () => {
+  let requestBody: Record<string, unknown> = {};
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("x-api-key"), "serper-test");
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        text: "Plain content",
+        markdown: "# Serper article\n\n## Section\n\nMarkdown content.",
+        metadata: {
+          title: "Serper article",
+          description: "Article description",
+          author: "Author",
+          publishedTime: "2026-12-01T00:00:00Z",
+          language: "zh-CN",
+          sourceURL: "https://example.com/final",
+          statusCode: 200
+        },
+        images: [
+          "https://cdn.example.com/one.jpg",
+          { url: "/two.jpg", alt: "Two" }
+        ],
+        links: [
+          "https://example.com/a",
+          { href: "/b", text: "B" }
+        ]
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  const result = await new SerperWebFetchProvider(
+    "serper-test",
+    "https://scrape.serper.dev",
+    fakeFetch
+  ).fetch("https://example.com/article", { maxChars: 20_000 });
+  assert.deepEqual(requestBody, {
+    url: "https://example.com/article",
+    includeMarkdown: true,
+    includeImages: true,
+    includeLinks: true
+  });
+  assert.equal(result.provider, "serper");
+  assert.equal(result.finalUrl, "https://example.com/final");
+  assert.equal(result.title, "Serper article");
+  assert.equal(result.description, "Article description");
+  assert.equal(result.author, "Author");
+  assert.equal(result.publishedAt, "2026-12-01T00:00:00Z");
+  assert.equal(result.language, "zh-CN");
+  assert.equal(result.status, 200);
+  assert.equal(result.contentType, "text/markdown");
+  assert.match(result.content, /Markdown content/);
+  assert.deepEqual(result.headings, ["Serper article", "Section"]);
+  assert.deepEqual(result.images, [
+    { alt: "", url: "https://cdn.example.com/one.jpg" },
+    { alt: "Two", url: "https://example.com/two.jpg" }
+  ]);
+  assert.deepEqual(result.links, [
+    { text: "", url: "https://example.com/a" },
+    { text: "B", url: "https://example.com/b" }
+  ]);
+});
+
+test("Serper web-fetch provider reports API errors", async () => {
+  const fakeFetch = (async () =>
+    new Response(
+      JSON.stringify({ message: "Unauthorized.", statusCode: 403 }),
+      { status: 403, headers: { "content-type": "application/json" } }
+    )) as typeof fetch;
+  await assert.rejects(
+    () =>
+      new SerperWebFetchProvider(
+        "serper-bad",
+        "https://scrape.serper.dev",
+        fakeFetch
+      ).fetch("https://example.com/article"),
+    /Serper scrape HTTP 403: Unauthorized\./
   );
 });
 
