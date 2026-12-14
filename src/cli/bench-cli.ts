@@ -302,7 +302,14 @@ async function main(): Promise<void> {
       name: "bench",
       apiKey: options.apiKey,
       baseUrl,
-      model: options.model
+      model: options.model,
+      maxAttempts: 3,
+      attemptTimeoutMs: 20_000,
+      onRetry: (info) => {
+        process.stderr.write(
+          `[bench] model retry ${info.attempt}/${info.maxAttempts} (${info.reason})\n`
+        );
+      }
     });
     process.stderr.write(
       `[bench] model=${options.model} promptChars=${options.prompt.length}\n`
