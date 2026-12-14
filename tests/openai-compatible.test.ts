@@ -110,3 +110,41 @@ test("gives up after exhausting retryable failures", async () => {
     await server.close();
   }
 });
+
+test("sends image attachments as multimodal content parts", async () => {
+  let received: { messages?: Array<{ content?: unknown }> } = {};
+  const server = await startServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      received = JSON.parse(raw) as typeof received;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: "浅粉色" } }] }));
+    });
+  });
+  try {
+    const response = await provider(server.baseUrl).complete({
+      messages: [
+        {
+          role: "user",
+          content: "图片是什么颜色？",
+          images: ["data:image/png;base64,iVBORw0KGgo="]
+        }
+      ],
+      tools: [],
+      signal: new AbortController().signal
+    });
+    assert.equal(response.content, "浅粉色");
+    assert.deepEqual(received.messages?.[0]?.content, [
+      { type: "text", text: "图片是什么颜色？" },
+      {
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,iVBORw0KGgo=" }
+      }
+    ]);
+  } finally {
+    await server.close();
+  }
+});

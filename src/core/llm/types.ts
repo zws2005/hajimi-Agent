@@ -9,6 +9,8 @@ export interface ToolCall {
 export interface ChatMessage {
   role: MessageRole;
   content: string;
+  /** Image URLs or data URIs attached to a user message. */
+  images?: readonly string[];
   toolCalls?: ToolCall[];
   toolCallId?: string;
   name?: string;

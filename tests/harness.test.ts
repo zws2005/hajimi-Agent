@@ -311,6 +311,36 @@ test("agent loop can run without exposing tools", async () => {
   }
 });
 
+test("agent loop attaches user images to the user message", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-image-test-"));
+  const requests: LlmRequest[] = [];
+  try {
+    const provider: LlmProvider = {
+      name: "images",
+      async complete(request) {
+        requests.push({ ...request, messages: [...request.messages] });
+        return { content: "浅粉色", toolCalls: [] };
+      }
+    };
+
+    const result = await new AgentLoop({
+      provider,
+      tools: new ToolRegistry(),
+      maxSteps: 1,
+      disableTools: true,
+      userImages: ["data:image/png;base64,iVBORw0KGgo="],
+      sessionDirectory: directory
+    }).run("图片是什么颜色？");
+
+    assert.equal(result.output, "浅粉色");
+    const userMessage = requests[0]?.messages.at(-1);
+    assert.equal(userMessage?.role, "user");
+    assert.deepEqual(userMessage?.images, ["data:image/png;base64,iVBORw0KGgo="]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("persists the session when an agent run fails", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fail-test-"));
   try {

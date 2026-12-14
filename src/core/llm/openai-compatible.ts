@@ -87,6 +87,14 @@ function toApiMessage(message: ChatMessage): Record<string, unknown> {
       }))
     };
   }
+  if (message.images?.length) {
+    const content: Record<string, unknown>[] = [];
+    if (message.content) content.push({ type: "text", text: message.content });
+    for (const url of message.images) {
+      content.push({ type: "image_url", image_url: { url } });
+    }
+    return { role: message.role, content };
+  }
   return { role: message.role, content: message.content };
 }
 

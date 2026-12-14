@@ -18,6 +18,8 @@ export interface AgentLoopOptions {
   history?: readonly ChatMessage[];
   /** Approximate character budget for prior conversation sent to the model. */
   historyCharBudget?: number;
+  /** Images attached to the user message (URLs or data URIs). */
+  userImages?: readonly string[];
   /** Maximum tool calls before a final answer is forced. */
   maxToolCalls?: number;
   /** Wall-clock budget for tool use before a final answer is forced. */
@@ -117,6 +119,7 @@ export class AgentLoop {
   private readonly plugins: readonly AgentPlugin[];
   private readonly history: readonly ChatMessage[];
   private readonly historyCharBudget: number;
+  private readonly userImages: readonly string[];
   private readonly maxToolCalls: number;
   private readonly maxRunMs?: number;
   private readonly disableTools: boolean;
@@ -134,6 +137,7 @@ export class AgentLoop {
       0,
       Math.round(options.historyCharBudget ?? DEFAULT_HISTORY_CHAR_BUDGET)
     );
+    this.userImages = options.userImages ?? [];
     this.maxToolCalls = Math.max(
       0,
       Math.floor(options.maxToolCalls ?? Number.POSITIVE_INFINITY)
@@ -152,7 +156,11 @@ export class AgentLoop {
     const turnId = randomUUID();
     const session = new SessionLog({ cwd: process.cwd(), onEvent: this.onEvent });
     const plugins = new PluginRegistry(session, this.tools);
-    const userMessage: ChatMessage = { role: "user", content: input };
+    const userMessage: ChatMessage = {
+      role: "user",
+      content: input,
+      ...(this.userImages.length > 0 ? { images: [...this.userImages] } : {})
+    };
     const history = trimHistory(this.history, this.historyCharBudget);
     const systemPrompt =
       history.omitted > 0

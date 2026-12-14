@@ -12,7 +12,9 @@ import { installProxyDispatcher } from "../bench/proxy";
 import { registerWorkspaceTools } from "../bench/tools";
 import { ToolRegistry } from "../core/agent";
 import { AgentLoop } from "../core/agent-loop";
+import type { AgentRunResult } from "../core/agent-loop";
 import { OpenAiCompatibleProvider } from "../core/llm";
+import type { AgentPlugin } from "../core/plugins/providers/deepseek";
 import { createWebFetchPlugin } from "../core/web-fetch";
 import { createWebSearchPlugin } from "../core/websearch";
 import type { SessionRecord } from "../core/session/types";
@@ -27,9 +29,13 @@ const BENCH_FETCH_MAX_CHARS = 8_000;
 const BENCH_FETCH_RESULT_CHARS = 10_000;
 const BENCH_MAX_TOOL_CALLS = 8;
 const BENCH_MAX_RUN_MS = 140_000;
-const BENCH_IMAGE_MAX_RUN_MS = 45_000;
+const BENCH_IMAGE_MAX_RUN_MS = 30_000;
 
-const IMAGE_TASK_SUFFIX = `本题包含图片附件。你无法查看图片内容；不要调用工具，直接根据题目中的文字信息给出最可能的答案；如果文字信息不足，明确说明无法读取图片。`;
+const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
+const IMAGE_FETCH_TIMEOUT_MS = 6_000;
+
+const IMAGE_TASK_SUFFIX = `本题包含图片附件，图片内容已随用户消息提供。请先查看图片，再结合题目文字作答；图片足以回答时直接给出答案，不要声称无法读取图片。`;
+const TEXT_ONLY_IMAGE_SUFFIX = `本题包含图片附件，但当前模型无法接收图片内容。请根据题目中的文字信息给出最可能的答案；如果文字信息不足，简要说明缺少哪些信息。`;
 
 class BenchToolRegistry extends ToolRegistry {
   private calls = 0;
@@ -170,8 +176,55 @@ function normalizeBaseUrl(raw: string): string {
     : trimmed;
 }
 
-function hasImageAttachment(prompt: string): boolean {
-  return /!\[[^\]]*\]\([^)\s]+\)/.test(prompt);
+const IMAGE_ATTACHMENT_PATTERN = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
+
+interface ImageAttachment {
+  label: string;
+  url: string;
+}
+
+function extractImageAttachments(prompt: string): ImageAttachment[] {
+  const attachments: ImageAttachment[] = [];
+  for (const match of prompt.matchAll(IMAGE_ATTACHMENT_PATTERN)) {
+    const url = match[2] ?? "";
+    if (/^(https?:\/\/|data:image\/)/i.test(url)) {
+      attachments.push({ label: match[1]?.trim() || "图片附件", url });
+    }
+  }
+  return attachments;
+}
+
+function stripImageMarkdown(prompt: string): string {
+  return prompt.replace(IMAGE_ATTACHMENT_PATTERN, (_match, label: string) =>
+    label.trim() ? `[${label.trim()}]` : "[图片附件]"
+  );
+}
+
+/**
+ * Inline remote images as data URIs so the model does not depend on the
+ * attachment host being reachable from the model server. Fall back to the
+ * original URL when the download fails or the image is too large.
+ */
+async function inlineImage(url: string): Promise<string> {
+  if (/^data:image\//i.test(url)) return url;
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS)
+    });
+    if (!response.ok) return url;
+    const contentType = (response.headers.get("content-type") ?? "")
+      .split(";")[0]!
+      .trim()
+      .toLowerCase();
+    if (!contentType.startsWith("image/")) return url;
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length === 0 || buffer.length > MAX_INLINE_IMAGE_BYTES) {
+      return url;
+    }
+    return `data:${contentType};base64,${buffer.toString("base64")}`;
+  } catch {
+    return url;
+  }
 }
 
 function redact(text: string, secrets: readonly (string | undefined)[]): string {
@@ -185,6 +238,78 @@ function redact(text: string, secrets: readonly (string | undefined)[]): string 
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+interface AttemptOptions {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  prompt: string;
+  systemPrompt: string;
+  images: readonly string[];
+  plugins: readonly AgentPlugin[];
+  maxSteps: number;
+  maxToolCalls: number;
+  maxRunMs: number;
+  disableTools: boolean;
+  maxAttempts: number;
+  attemptTimeoutMs: number;
+}
+
+async function runAttempt(options: AttemptOptions): Promise<{
+  result: AgentRunResult;
+  events: SessionRecord[];
+}> {
+  const events: SessionRecord[] = [];
+  const provider = new OpenAiCompatibleProvider({
+    name: "bench",
+    apiKey: options.apiKey,
+    baseUrl: options.baseUrl,
+    model: options.model,
+    maxAttempts: options.maxAttempts,
+    attemptTimeoutMs: options.attemptTimeoutMs,
+    onRetry: (info) => {
+      process.stderr.write(
+        `[bench] model retry ${info.attempt}/${info.maxAttempts} (${info.reason})\n`
+      );
+    }
+  });
+  const loop = new AgentLoop({
+    provider,
+    tools: new BenchToolRegistry(process.cwd()),
+    systemPrompt: options.systemPrompt,
+    plugins: options.plugins,
+    maxSteps: options.maxSteps,
+    maxToolCalls: options.maxToolCalls,
+    maxRunMs: options.maxRunMs,
+    disableTools: options.disableTools,
+    userImages: options.images,
+    sessionDirectory: path.resolve(
+      __dirname,
+      "../../..",
+      "data",
+      "agent-sessions"
+    ),
+    onEvent: (event) => {
+      events.push(event);
+      if (event.type === "assistant/message") {
+        process.stderr.write(
+          `[bench] assistant chars=${event.message.content.length} tools=${event.message.toolCalls?.length ?? 0}\n`
+        );
+      } else if (event.type === "tool/call") {
+        process.stderr.write(`[bench] tool start ${event.call.name}\n`);
+      } else if (event.type === "tool/result") {
+        process.stderr.write(
+          `[bench] tool done ${event.result.name} error=${event.result.isError} ms=${event.result.durationMs}\n`
+        );
+      }
+    }
+  });
+  const result = await loop.run(options.prompt);
+  process.stderr.write(
+    `[bench] steps=${result.steps} tokens=${result.usage.totalTokens}\n`
+  );
+  return { result, events };
 }
 
 async function main(): Promise<void> {
@@ -216,72 +341,77 @@ async function main(): Promise<void> {
   const cwd = process.cwd();
   const tracePath = path.resolve(cwd, ".hajimi-trace.jsonl");
   const startedAt = Date.now();
-  const events: SessionRecord[] = [];
   const secrets = [options.apiKey];
-  const imageTask = hasImageAttachment(options.prompt);
-  const systemPrompt = imageTask
+  const attachments = extractImageAttachments(options.prompt);
+  const imageTask = attachments.length > 0;
+  const images = await Promise.all(
+    attachments.map((attachment) => inlineImage(attachment.url))
+  );
+  const modelPrompt = imageTask
+    ? stripImageMarkdown(options.prompt)
+    : options.prompt;
+  let systemPrompt = imageTask
     ? `${HARNESS_MODE_PROMPT}\n\n${IMAGE_TASK_SUFFIX}`
     : HARNESS_MODE_PROMPT;
+  let events: SessionRecord[] = [];
   let answer = "";
+  const commonAttempt = {
+    baseUrl: normalizeBaseUrl(options.baseUrl),
+    apiKey: options.apiKey,
+    model: options.model,
+    prompt: modelPrompt
+  };
+
+  process.stderr.write(
+    `[bench] model=${options.model} mode=${imageTask ? "image" : "text"} promptChars=${modelPrompt.length} images=${images.length}\n`
+  );
 
   try {
-    const baseUrl = normalizeBaseUrl(options.baseUrl);
-    const provider = new OpenAiCompatibleProvider({
-      name: "bench",
-      apiKey: options.apiKey,
-      baseUrl,
-      model: options.model,
-      maxAttempts: imageTask ? 2 : 3,
-      attemptTimeoutMs: imageTask ? 15_000 : 20_000,
-      onRetry: (info) => {
-        process.stderr.write(
-          `[bench] model retry ${info.attempt}/${info.maxAttempts} (${info.reason})\n`
-        );
-      }
-    });
-    process.stderr.write(
-      `[bench] model=${options.model} mode=${imageTask ? "image" : "text"} promptChars=${options.prompt.length}\n`
-    );
-
-    const loop = new AgentLoop({
-      provider,
-      tools: new BenchToolRegistry(cwd),
+    const attempt = await runAttempt({
+      ...commonAttempt,
       systemPrompt,
+      images,
       plugins: imageTask ? [] : createBenchPlugins(),
       maxSteps: imageTask ? 1 : options.maxSteps,
       maxToolCalls: imageTask ? 0 : BENCH_MAX_TOOL_CALLS,
       maxRunMs: imageTask ? BENCH_IMAGE_MAX_RUN_MS : BENCH_MAX_RUN_MS,
       disableTools: imageTask,
-      sessionDirectory: path.resolve(
-        __dirname,
-        "../../..",
-        "data",
-        "agent-sessions"
-      ),
-      onEvent: (event) => {
-        events.push(event);
-        if (event.type === "assistant/message") {
-          process.stderr.write(
-            `[bench] assistant chars=${event.message.content.length} tools=${event.message.toolCalls?.length ?? 0}\n`
-          );
-        } else if (event.type === "tool/call") {
-          process.stderr.write(`[bench] tool start ${event.call.name}\n`);
-        } else if (event.type === "tool/result") {
-          process.stderr.write(
-            `[bench] tool done ${event.result.name} error=${event.result.isError} ms=${event.result.durationMs}\n`
-          );
-        }
-      }
+      maxAttempts: imageTask ? 2 : 3,
+      attemptTimeoutMs: imageTask ? 15_000 : 20_000
     });
-    const result = await loop.run(options.prompt);
-    answer = result.output;
-    process.stderr.write(
-      `[bench] steps=${result.steps} tokens=${result.usage.totalTokens}\n`
-    );
+    answer = attempt.result.output;
+    events = attempt.events;
   } catch (error) {
     const message = redact(errorMessage(error), secrets);
-    process.stderr.write(`[bench] agent failed: ${message}\n`);
-    process.exit(1);
+    if (!imageTask) {
+      process.stderr.write(`[bench] agent failed: ${message}\n`);
+      process.exit(1);
+    }
+    process.stderr.write(
+      `[bench] image input failed, retrying text-only: ${message}\n`
+    );
+    systemPrompt = `${HARNESS_MODE_PROMPT}\n\n${TEXT_ONLY_IMAGE_SUFFIX}`;
+    try {
+      const fallback = await runAttempt({
+        ...commonAttempt,
+        systemPrompt,
+        images: [],
+        plugins: [],
+        maxSteps: 1,
+        maxToolCalls: 0,
+        maxRunMs: BENCH_IMAGE_MAX_RUN_MS,
+        disableTools: true,
+        maxAttempts: 1,
+        attemptTimeoutMs: 15_000
+      });
+      answer = fallback.result.output;
+      events = fallback.events;
+    } catch (fallbackError) {
+      process.stderr.write(
+        `[bench] agent failed: ${redact(errorMessage(fallbackError), secrets)}\n`
+      );
+      process.exit(1);
+    }
   }
 
   answer = redact(answer, secrets);
