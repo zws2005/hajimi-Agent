@@ -71,6 +71,17 @@ npm install
 npm start
 ```
 
+### 全局命令与同步
+
+把当前项目安装为全局命令 `dsh` / `hajimi-agent`：
+
+```bash
+npm run sync-global
+```
+
+该命令会先构建并执行 `npm install -g .`，再把本地 `.env` 以 `600` 权限同步到全局包目录。
+全局命令运行的是全局包中的独立副本；修改本地代码或 `.env` 后需要重新执行 `npm run sync-global`。
+
 交互终端支持：
 
 ```text
