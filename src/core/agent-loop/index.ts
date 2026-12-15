@@ -194,6 +194,22 @@ export class AgentLoop {
       this.maxRunMs !== undefined ? runStartedAt + this.maxRunMs : undefined;
     const timeExpired = (): boolean =>
       deadline !== undefined && Date.now() >= deadline;
+    const toolAbort = new AbortController();
+    const abortTools = (): void => {
+      if (toolAbort.signal.aborted) return;
+      toolAbort.abort(signal.reason ?? new Error("agent run cancelled"));
+    };
+    if (signal.aborted) abortTools();
+    else signal.addEventListener("abort", abortTools, { once: true });
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    if (deadline !== undefined) {
+      deadlineTimer = setTimeout(() => {
+        if (toolAbort.signal.aborted) return;
+        const error = new Error("本次任务时间预算已用尽");
+        error.name = "TimeoutError";
+        toolAbort.abort(error);
+      }, Math.max(0, deadline - Date.now()));
+    }
     let stepsUsed = 0;
     let toolCallsUsed = 0;
     let stopReason = "已达到工具调用步数上限";
@@ -269,7 +285,7 @@ export class AgentLoop {
             this.executeCall(
               call,
               session,
-              signal,
+              toolAbort.signal,
               plugins,
               turnId,
               step,
@@ -338,6 +354,8 @@ export class AgentLoop {
       }
       throw error;
     } finally {
+      if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
+      signal.removeEventListener("abort", abortTools);
       await plugins.dispose();
     }
   }

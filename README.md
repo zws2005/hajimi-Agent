@@ -237,6 +237,7 @@ Web Search：
 | `deepseek` | `WEB_SEARCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Search API |
 | `firecrawl` | `WEB_SEARCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Search API，中文搜索效果好 |
 | `serper` | `WEB_SEARCH_PROVIDER=serper` + `SERPER_API_KEY` | Serper Google Search API |
+| `so` | `WEB_SEARCH_PROVIDER=so` | 360 搜索 HTML 兜底（也接受别名 `360`），无需 Key，建议放降级链末尾 |
 
 Web Fetch：
 
@@ -254,6 +255,8 @@ Web Fetch：
 `WEB_SEARCH_PROVIDER=firecrawl,tavily`：优先使用 Firecrawl，报错或返回空结果
 时自动切换到 Tavily。各后端的具体计费和限速以其官方 API 文档为准。
 Firecrawl 未配置 Key 时也能以较低限速匿名调用，但建议配置 `FIRECRAWL_API_KEY`。
+`so`（360 搜索）无需 Key，适合作为最后兜底，例如
+`WEB_SEARCH_PROVIDER=tavily,firecrawl,serper,so`；其单次请求默认有 10 秒超时。
 
 普通网页通过 `crawl_url` 保存时，如果原生抓取遇到 PDF/二进制响应、反爬验证页
 或空正文，会自动改用已配置的 `WEB_FETCH_PROVIDER` 重试，并把结果继续写成

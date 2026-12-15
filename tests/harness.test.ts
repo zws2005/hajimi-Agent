@@ -275,6 +275,77 @@ test("agent loop stops at the tool-call budget and forces a final answer", async
   }
 });
 
+test("agent loop aborts in-flight tools when the time budget expires", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-time-budget-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    const provider: LlmProvider = {
+      name: "time-budget",
+      async complete(request) {
+        requests.push(request);
+        if (request.tools.length === 0) {
+          return { content: "时间预算用完后的总结", toolCalls: [] };
+        }
+        return {
+          content: "",
+          toolCalls: [
+            { id: "slow-call", name: "slow", arguments: {} }
+          ]
+        };
+      }
+    };
+    let toolAborted = false;
+    let toolStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      toolStarted = resolve;
+    });
+    const tools = new ToolRegistry().register({
+      name: "slow",
+      description: "wait until aborted",
+      parameters: { type: "object", properties: {} },
+      execute(_args, context) {
+        toolStarted();
+        return new Promise((_resolve, reject) => {
+          context.signal.addEventListener(
+            "abort",
+            () => {
+              toolAborted = true;
+              reject(new Error("aborted"));
+            },
+            { once: true }
+          );
+        });
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      maxToolCalls: 4,
+      maxRunMs: 50,
+      sessionDirectory: directory
+    }).run("use the slow tool");
+    await started;
+
+    assert.equal(toolAborted, true);
+    assert.equal(result.output, "时间预算用完后的总结");
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]?.tools.length, 0);
+    const toolResults = result.session.records.filter(
+      (record) => record.type === "tool/result"
+    );
+    assert.equal(toolResults.length, 1);
+    const record = toolResults[0]!;
+    assert.equal(record.type, "tool/result");
+    if (record.type === "tool/result") {
+      assert.equal(record.result.isError, true);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("agent loop can run without exposing tools", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-no-tools-test-"));
   let exposedTools: number | undefined;

@@ -4,6 +4,7 @@ import { DuckDuckGoSearchProvider } from "./duckduckgo";
 import { FallbackSearchProvider } from "./fallback";
 import { FirecrawlSearchProvider } from "./firecrawl";
 import { SerperSearchProvider } from "./serper";
+import { SoSearchProvider } from "./so";
 import { TavilySearchProvider } from "./tavily";
 import type { SearchOptions, SearchProvider, SearchResponse } from "./types";
 
@@ -42,6 +43,9 @@ function createSingleSearchProvider(
     );
   }
   if (name === "bing") return new BingSearchProvider();
+  if (name === "so" || name === "360") {
+    return new SoSearchProvider(env.SO_SEARCH_ENDPOINT?.trim() || undefined);
+  }
   throw new Error(`未知 Web Search Provider: ${name}`);
 }
 

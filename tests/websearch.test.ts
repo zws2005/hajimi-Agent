@@ -6,6 +6,7 @@ import {
   FallbackSearchProvider,
   FirecrawlSearchProvider,
   SerperSearchProvider,
+  SoSearchProvider,
   TavilySearchProvider,
   WebSearchService,
   createSearchProvider,
@@ -222,6 +223,108 @@ test("Serper provider reports API errors", async () => {
   );
 });
 
+test("So provider parses 360 search results", async () => {
+  const html = `<ul>
+    <li class="res-list"><h3><a href="https://www.so.com/link?m=abc" data-mdurl="https://example.com/a">结果 A</a></h3><div class="res-desc"> 摘要  A </div></li>
+    <li class="res-list"><h3><a href="https://example.com/b">结果 B</a></h3><div class="res-list-summary">摘要 B</div></li>
+    <li class="res-list"><h3></h3></li>
+    <li class="res-list"><h3><a href="https://example.com/c" data-mdurl="javascript:alert(1)">结果 C</a></h3><p class="mh-desc">摘要 C</p></li>
+  </ul>`;
+  let requestedUrl = "";
+  let requestSignal: AbortSignal | null | undefined;
+  const fakeFetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit
+  ) => {
+    requestedUrl = String(input);
+    requestSignal = init?.signal;
+    return new Response(html, { status: 200 });
+  }) as typeof fetch;
+
+  const response = await new SoSearchProvider(
+    "https://example.com/search",
+    fakeFetch
+  ).search("测试 查询", { limit: 3 });
+  assert.equal(new URL(requestedUrl).searchParams.get("q"), "测试 查询");
+  assert.ok(requestSignal);
+  assert.equal(response.provider, "so");
+  assert.deepEqual(response.results, [
+    { title: "结果 A", url: "https://example.com/a", snippet: "摘要 A" },
+    { title: "结果 B", url: "https://example.com/b", snippet: "摘要 B" },
+    { title: "结果 C", url: "https://example.com/c", snippet: "摘要 C" }
+  ]);
+});
+
+test("So provider reports HTTP errors", async () => {
+  const fakeFetch = (async () =>
+    new Response("busy", { status: 503 })) as typeof fetch;
+  await assert.rejects(
+    () =>
+      new SoSearchProvider("https://example.com/search", fakeFetch).search(
+        "test"
+      ),
+    /So search HTTP 503/
+  );
+});
+
+test("So provider times out stalled requests without leaking AbortError", async () => {
+  const fakeFetch = (async (
+    _input: string | URL | Request,
+    init?: RequestInit
+  ) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (!signal) {
+        reject(new Error("missing abort signal"));
+        return;
+      }
+      signal.addEventListener(
+        "abort",
+        () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        },
+        { once: true }
+      );
+    })) as typeof fetch;
+
+  await assert.rejects(
+    () =>
+      new SoSearchProvider(
+        "https://example.com/search",
+        fakeFetch,
+        20
+      ).search("test"),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /So search timed out after 20ms/);
+      assert.notEqual(error.name, "AbortError");
+      return true;
+    }
+  );
+});
+
+test("So provider forwards caller abort signals", async () => {
+  let called = false;
+  const fakeFetch = (async () => {
+    called = true;
+    return new Response("", { status: 200 });
+  }) as typeof fetch;
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () =>
+      new SoSearchProvider("https://example.com/search", fakeFetch).search(
+        "test",
+        { signal: controller.signal }
+      ),
+    (error: unknown) =>
+      error instanceof Error && error.name === "AbortError"
+  );
+  assert.equal(called, false);
+});
+
 test("search provider selection requires an explicit paid provider", () => {
   assert.equal(
     createSearchProvider({
@@ -264,6 +367,14 @@ test("search provider selection requires an explicit paid provider", () => {
     /DEEPSEEK_API_KEY/
   );
   assert.equal(
+    createSearchProvider({ WEB_SEARCH_PROVIDER: "so" }).name,
+    "so"
+  );
+  assert.equal(
+    createSearchProvider({ WEB_SEARCH_PROVIDER: "360" }).name,
+    "so"
+  );
+  assert.equal(
     createSearchProvider({ TAVILY_API_KEY: "tvly-test" }).name,
     "bing"
   );
@@ -275,11 +386,11 @@ test("search provider selection requires an explicit paid provider", () => {
 
 test("search provider selection supports a comma-separated fallback chain", () => {
   const provider = createSearchProvider({
-    WEB_SEARCH_PROVIDER: "firecrawl, tavily",
+    WEB_SEARCH_PROVIDER: "firecrawl, tavily, so",
     FIRECRAWL_API_KEY: "fc-test",
     TAVILY_API_KEY: "tvly-test"
   });
-  assert.equal(provider.name, "firecrawl,tavily");
+  assert.equal(provider.name, "firecrawl,tavily,so");
   assert.throws(
     () => createSearchProvider({ WEB_SEARCH_PROVIDER: "firecrawl,unknown" }),
     /未知 Web Search Provider: unknown/
