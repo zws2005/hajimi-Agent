@@ -395,6 +395,125 @@ test("agent loop aborts in-flight tools when the time budget expires", async () 
   }
 });
 
+test("agent loop aborts in-flight model calls when the time budget expires", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-model-budget-test-"));
+  try {
+    let calls = 0;
+    let modelAborted = false;
+    const provider: LlmProvider = {
+      name: "model-budget",
+      async complete(request) {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "facts" } }]
+          };
+        }
+        if (request.tools.length === 0) {
+          return { content: "最终总结", toolCalls: [] };
+        }
+        return new Promise((_resolve, reject) => {
+          const fail = (): void => {
+            modelAborted = true;
+            reject(
+              request.signal.reason instanceof Error
+                ? request.signal.reason
+                : new Error("aborted")
+            );
+          };
+          if (request.signal.aborted) fail();
+          else request.signal.addEventListener("abort", fail, { once: true });
+        });
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const startedAt = Date.now();
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      maxRunMs: 50,
+      maxTotalMs: 2_000,
+      sessionDirectory: directory
+    }).run("use echo");
+    const elapsed = Date.now() - startedAt;
+
+    assert.equal(modelAborted, true);
+    assert.equal(calls, 3);
+    assert.equal(result.output, "最终总结");
+    assert.ok(elapsed < 1_000, `expected early termination, took ${elapsed} ms`);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop bounds the final summary by the total time budget", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-total-budget-test-"));
+  try {
+    let calls = 0;
+    let summaryAborted = false;
+    const provider: LlmProvider = {
+      name: "total-budget",
+      async complete(request) {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "facts" } }]
+          };
+        }
+        return new Promise((_resolve, reject) => {
+          const fail = (): void => {
+            if (request.tools.length === 0) summaryAborted = true;
+            reject(
+              request.signal.reason instanceof Error
+                ? request.signal.reason
+                : new Error("aborted")
+            );
+          };
+          if (request.signal.aborted) fail();
+          else request.signal.addEventListener("abort", fail, { once: true });
+        });
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const startedAt = Date.now();
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      maxRunMs: 50,
+      maxTotalMs: 150,
+      sessionDirectory: directory
+    }).run("use echo");
+    const elapsed = Date.now() - startedAt;
+
+    assert.equal(summaryAborted, true);
+    assert.equal(calls, 3);
+    assert.match(result.output, /facts/);
+    assert.ok(elapsed < 1_000, `expected early termination, took ${elapsed} ms`);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("agent loop can run without exposing tools", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-no-tools-test-"));
   let exposedTools: number | undefined;

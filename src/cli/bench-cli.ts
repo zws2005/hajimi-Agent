@@ -32,6 +32,7 @@ const BENCH_CONTEXT_MAX_CHARS = 60_000;
 const BENCH_MAX_RUN_MS = 140_000;
 const BENCH_IMAGE_MAX_RUN_MS = 30_000;
 const BENCH_HARD_TIMEOUT_MS = 165_000;
+const BENCH_FINALIZE_MARGIN_MS = 10_000;
 
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT_MS = 6_000;
@@ -244,6 +245,7 @@ interface AttemptOptions {
   minToolCalls: number;
   maxToolCalls?: number;
   maxRunMs: number;
+  maxTotalMs: number;
   maxContextChars: number;
   disableTools: boolean;
   maxAttempts: number;
@@ -281,6 +283,7 @@ async function runAttempt(options: AttemptOptions): Promise<AttemptOutcome> {
     minToolCalls: options.minToolCalls,
     maxToolCalls: options.maxToolCalls,
     maxRunMs: options.maxRunMs,
+    maxTotalMs: options.maxTotalMs,
     maxContextChars: options.maxContextChars,
     disableTools: options.disableTools,
     userImages: options.images,
@@ -435,6 +438,13 @@ async function main(): Promise<void> {
   const hardTimer = setTimeout(() => {
     hardController.abort(new Error("本次任务总时限已到"));
   }, Math.max(1, BENCH_HARD_TIMEOUT_MS - (Date.now() - startedAt)));
+  const remainingRunMs = (): number =>
+    Math.max(
+      1,
+      BENCH_HARD_TIMEOUT_MS -
+        BENCH_FINALIZE_MARGIN_MS -
+        (Date.now() - startedAt)
+    );
 
   try {
     const attempt = await runAttempt({
@@ -445,6 +455,7 @@ async function main(): Promise<void> {
       maxSteps: options.maxSteps,
       minToolCalls: 1,
       maxRunMs: BENCH_MAX_RUN_MS,
+      maxTotalMs: remainingRunMs(),
       maxContextChars: BENCH_CONTEXT_MAX_CHARS,
       disableTools: false,
       maxAttempts: 2,
@@ -475,6 +486,7 @@ async function main(): Promise<void> {
           minToolCalls: 0,
           maxToolCalls: 0,
           maxRunMs: BENCH_IMAGE_MAX_RUN_MS,
+          maxTotalMs: remainingRunMs(),
           maxContextChars: BENCH_CONTEXT_MAX_CHARS,
           disableTools: true,
           maxAttempts: 1,

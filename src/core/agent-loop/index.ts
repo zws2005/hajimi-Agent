@@ -24,8 +24,10 @@ export interface AgentLoopOptions {
   minToolCalls?: number;
   /** Maximum tool calls before a final answer is forced. */
   maxToolCalls?: number;
-  /** Wall-clock budget for tool use before a final answer is forced. */
+  /** Wall-clock budget for the tool-use phase before a final answer is forced. */
   maxRunMs?: number;
+  /** Wall-clock budget for the entire run, including the final summary. */
+  maxTotalMs?: number;
   /** Character budget for messages sent to the model; older tool results are shortened first. */
   maxContextChars?: number;
   /** Expose no tools to the model. */
@@ -240,6 +242,7 @@ export class AgentLoop {
   private readonly minToolCalls: number;
   private readonly maxToolCalls: number;
   private readonly maxRunMs?: number;
+  private readonly maxTotalMs?: number;
   private readonly maxContextChars: number;
   private readonly disableTools: boolean;
 
@@ -268,6 +271,10 @@ export class AgentLoop {
     this.maxRunMs =
       options.maxRunMs !== undefined && options.maxRunMs > 0
         ? options.maxRunMs
+        : undefined;
+    this.maxTotalMs =
+      options.maxTotalMs !== undefined && options.maxTotalMs > 0
+        ? options.maxTotalMs
         : undefined;
     this.maxContextChars = Math.max(
       0,
@@ -318,25 +325,48 @@ export class AgentLoop {
 
     let persisted = false;
     const runStartedAt = Date.now();
-    const deadline =
+    const toolDeadline =
       this.maxRunMs !== undefined ? runStartedAt + this.maxRunMs : undefined;
+    const totalDeadline =
+      this.maxTotalMs !== undefined ? runStartedAt + this.maxTotalMs : undefined;
+    const totalExpired = (): boolean =>
+      totalDeadline !== undefined && Date.now() >= totalDeadline;
     const timeExpired = (): boolean =>
-      deadline !== undefined && Date.now() >= deadline;
-    const toolAbort = new AbortController();
-    const abortTools = (): void => {
-      if (toolAbort.signal.aborted) return;
-      toolAbort.abort(signal.reason ?? new Error("agent run cancelled"));
+      (toolDeadline !== undefined && Date.now() >= toolDeadline) ||
+      totalExpired();
+    const stepAbort = new AbortController();
+    const summaryAbort = new AbortController();
+    const abortStep = (reason: unknown): void => {
+      if (!stepAbort.signal.aborted) stepAbort.abort(reason);
     };
-    if (signal.aborted) abortTools();
-    else signal.addEventListener("abort", abortTools, { once: true });
-    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-    if (deadline !== undefined) {
-      deadlineTimer = setTimeout(() => {
-        if (toolAbort.signal.aborted) return;
+    const abortSummary = (reason: unknown): void => {
+      if (!summaryAbort.signal.aborted) summaryAbort.abort(reason);
+    };
+    const abortAll = (reason: unknown): void => {
+      abortStep(reason);
+      abortSummary(reason);
+    };
+    const abortFromSignal = (): void => {
+      abortAll(signal.reason ?? new Error("agent run cancelled"));
+    };
+    if (signal.aborted) abortFromSignal();
+    else signal.addEventListener("abort", abortFromSignal, { once: true });
+    let toolDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    if (toolDeadline !== undefined) {
+      toolDeadlineTimer = setTimeout(() => {
+        if (stepAbort.signal.aborted) return;
         const error = new Error("本次任务时间预算已用尽");
         error.name = "TimeoutError";
-        toolAbort.abort(error);
-      }, Math.max(0, deadline - Date.now()));
+        abortStep(error);
+      }, Math.max(0, toolDeadline - Date.now()));
+    }
+    let totalDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    if (totalDeadline !== undefined) {
+      totalDeadlineTimer = setTimeout(() => {
+        const error = new Error("本次任务总时限已到");
+        error.name = "TimeoutError";
+        abortAll(error);
+      }, Math.max(0, totalDeadline - Date.now()));
     }
     let stepsUsed = 0;
     let toolCallsUsed = 0;
@@ -348,7 +378,9 @@ export class AgentLoop {
         if (signal.aborted) throw new Error("agent run cancelled");
         stepsUsed = step;
         if (timeExpired()) {
-          stopReason = "已达到本次任务的时间预算";
+          stopReason = totalExpired()
+            ? "已达到本次任务总时限"
+            : "已达到本次任务的时间预算";
           break;
         }
         const hookResults = await plugins.emit("before-step", {
@@ -363,10 +395,17 @@ export class AgentLoop {
           response = await this.provider.complete({
             messages: compactMessages(messages, this.maxContextChars),
             tools: this.disableTools ? [] : this.tools.schemas(),
-            signal
+            signal: stepAbort.signal
           });
         } catch (error) {
-          if (signal.aborted || !hasToolEvidence(messages, turnMessageStart)) {
+          if (signal.aborted) throw error;
+          if (stepAbort.signal.aborted || timeExpired()) {
+            stopReason = totalExpired()
+              ? "已达到本次任务总时限"
+              : "已达到本次任务的时间预算";
+            break;
+          }
+          if (!hasToolEvidence(messages, turnMessageStart)) {
             throw error;
           }
           const message = error instanceof Error ? error.message : String(error);
@@ -420,9 +459,11 @@ export class AgentLoop {
           session.append({ type: "tool/call", call });
         }
         if (timeExpired() || toolCallsUsed >= this.maxToolCalls) {
-          stopReason = timeExpired()
-            ? "已达到本次任务的时间预算"
-            : "已达到工具调用数量上限";
+          stopReason = totalExpired()
+            ? "已达到本次任务总时限"
+            : timeExpired()
+              ? "已达到本次任务的时间预算"
+              : "已达到工具调用数量上限";
           this.appendSkippedToolResults(
             response.toolCalls,
             messages,
@@ -436,7 +477,7 @@ export class AgentLoop {
             this.executeCall(
               call,
               session,
-              toolAbort.signal,
+              stepAbort.signal,
               plugins,
               turnId,
               step,
@@ -469,21 +510,28 @@ export class AgentLoop {
         content:
           `${stopReason}。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。`
       };
-      const summaryResponse = await this.provider
-        .complete({
-          messages: compactMessages(
-            [...messages, summaryInstruction],
-            this.maxContextChars
-          ),
-          tools: [],
-          signal
-        })
-        .catch((error: unknown) => {
-          if (signal.aborted || !hasToolEvidence(messages, turnMessageStart)) {
-            throw error;
-          }
-          return undefined;
-        });
+      let summaryResponse: LlmResponse | undefined;
+      if (!summaryAbort.signal.aborted && !totalExpired()) {
+        summaryResponse = await this.provider
+          .complete({
+            messages: compactMessages(
+              [...messages, summaryInstruction],
+              this.maxContextChars
+            ),
+            tools: [],
+            signal: summaryAbort.signal
+          })
+          .catch((error: unknown) => {
+            if (signal.aborted) throw error;
+            if (summaryAbort.signal.aborted || totalExpired()) {
+              return undefined;
+            }
+            if (!hasToolEvidence(messages, turnMessageStart)) {
+              throw error;
+            }
+            return undefined;
+          });
+      }
       if (summaryResponse) {
         accumulateUsage(summaryResponse);
       }
@@ -519,8 +567,9 @@ export class AgentLoop {
       }
       throw error;
     } finally {
-      if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
-      signal.removeEventListener("abort", abortTools);
+      if (toolDeadlineTimer !== undefined) clearTimeout(toolDeadlineTimer);
+      if (totalDeadlineTimer !== undefined) clearTimeout(totalDeadlineTimer);
+      signal.removeEventListener("abort", abortFromSignal);
       await plugins.dispose();
     }
   }
