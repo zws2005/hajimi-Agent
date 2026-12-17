@@ -29,7 +29,8 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
     setup(context) {
       context.tools.register({
         name: "web_search",
-        description: "搜索互联网并返回标题、链接和摘要。",
+        description:
+          "搜索互联网并返回标题、链接和摘要。默认只使用主搜索后端；当结果很少、来源冲突或结论不确定时，可传 crossCheck=true 调用第二个后端对比核实。",
         ...(options.maxResultChars !== undefined
           ? { maxResultChars: options.maxResultChars }
           : {}),
@@ -50,6 +51,11 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
             includeContent: {
               type: "boolean",
               description: "是否请求网页正文"
+            },
+            crossCheck: {
+              type: "boolean",
+              description:
+                "当结果很少、来源互相冲突或结论不确定时设为 true，额外调用第二个搜索后端对比核实；默认 false"
             }
           },
           required: ["query"]
@@ -66,12 +72,14 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
               ? args.topic
               : "general";
           const includeContent = allowContent && args.includeContent === true;
+          const crossCheck = args.crossCheck === true;
           const startedAt = Date.now();
           onTrace?.("websearch/start", {
             query,
             limit: maxResults,
             topic,
-            includeContent
+            includeContent,
+            crossCheck
           });
           onTrace?.("websearch/provider", { provider: service.name });
           onTrace?.("websearch/request", { query, limit: maxResults });
@@ -80,12 +88,25 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
               limit: maxResults,
               topic,
               includeContent,
+              crossCheck,
               signal: execution.signal
             });
             onTrace?.("websearch/response", {
               query,
               provider: response.provider,
               results: response.results.length,
+              ...(response.crossCheck
+                ? {
+                    crossCheck: {
+                      provider: response.crossCheck.provider,
+                      results: response.crossCheck.results.length,
+                      reason: response.crossCheck.reason,
+                      ...(response.crossCheck.error
+                        ? { error: response.crossCheck.error }
+                        : {})
+                    }
+                  }
+                : {}),
               durationMs: Date.now() - startedAt
             });
             return response;

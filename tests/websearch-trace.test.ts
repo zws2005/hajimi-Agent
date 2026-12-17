@@ -39,7 +39,8 @@ test("web_search plugin records detailed trace events", async () => {
         query: "test",
         maxResults: 7,
         topic: "news",
-        includeContent: true
+        includeContent: true,
+        crossCheck: true
       }
     },
     { sessionId: session.id, signal: new AbortController().signal }
@@ -49,12 +50,72 @@ test("web_search plugin records detailed trace events", async () => {
   assert.equal(receivedOptions.limit, 7);
   assert.equal(receivedOptions.topic, "news");
   assert.equal(receivedOptions.includeContent, true);
+  assert.equal(receivedOptions.crossCheck, true);
   assert.deepEqual(events, [
     "websearch/start",
     "websearch/provider",
     "websearch/request",
     "websearch/response"
   ]);
+  await registry.dispose();
+});
+
+test("web_search plugin exposes cross-check results and trace summary", async () => {
+  const traceData: Array<{ type: string; data?: Record<string, unknown> }> = [];
+  const fakeService = {
+    name: "bing,firecrawl",
+    async search(query: string) {
+      return {
+        query,
+        provider: "bing",
+        results: [
+          { title: "Example", url: "https://example.com", snippet: "snippet" },
+          { title: "Second", url: "https://example.com/2", snippet: "two" }
+        ],
+        crossCheck: {
+          provider: "firecrawl",
+          reason: "requested",
+          results: [
+            { title: "Verify", url: "https://example.com/verify", snippet: "verify" }
+          ]
+        }
+      };
+    }
+  } as unknown as WebSearchService;
+
+  const tools = new ToolRegistry();
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, tools);
+  await registry.setup([
+    createWebSearchPlugin({
+      service: fakeService,
+      onTrace: (type, data) => traceData.push({ type, data })
+    })
+  ]);
+
+  const result = await tools.execute(
+    {
+      id: "search-cross-check",
+      name: "web_search",
+      arguments: { query: "test", crossCheck: true }
+    },
+    { sessionId: session.id, signal: new AbortController().signal }
+  );
+
+  assert.equal(result.isError, false);
+  const payload = JSON.parse(result.content) as {
+    crossCheck?: { provider?: string; results?: unknown[] };
+  };
+  assert.equal(payload.crossCheck?.provider, "firecrawl");
+  assert.equal(payload.crossCheck?.results?.length, 1);
+  const responseTrace = traceData.find(
+    (entry) => entry.type === "websearch/response"
+  );
+  assert.deepEqual(responseTrace?.data?.crossCheck, {
+    provider: "firecrawl",
+    results: 1,
+    reason: "requested"
+  });
   await registry.dispose();
 });
 

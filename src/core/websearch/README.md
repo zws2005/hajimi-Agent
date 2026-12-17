@@ -25,7 +25,11 @@ duckduckgo / tavily / deepseek / firecrawl / serper / bing / so
 ```
 
 配置多个 Provider 时按顺序尝试；前一个报错或返回空结果时自动切换到下一个，
-全部失败则抛出包含各 Provider 错误信息的异常。`tavily` 和 `deepseek` 缺少
+全部失败则抛出包含各 Provider 错误信息的异常。默认只使用主后端；当主后端结果
+少于 2 条时会自动调用后续 Provider 做交叉验证，结果放在响应的 `crossCheck`
+字段中。来源互相冲突或关键事实不确定时，可在 `web_search` 中传
+`crossCheck: true` 主动获取第二个后端的结果进行对比核实，默认不会对每次搜索都
+查询多个后端。`tavily` 和 `deepseek` 缺少
 对应 Key 时会在使用时报错；`serper` 同样必须配置 `SERPER_API_KEY`；
 `firecrawl` 未配置 Key 时以匿名低限速方式调用；`so`（别名 `360`）无需 Key，
 单次请求默认 10 秒超时，适合放在降级链最后兜底。
@@ -59,8 +63,11 @@ const plugin = createWebSearchPlugin();
 调用参数：
 
 ```json
-{ "query": "人工智能最新进展", "maxResults": 5 }
+{ "query": "人工智能最新进展", "maxResults": 5, "crossCheck": false }
 ```
+
+`crossCheck: true` 会在主后端结果之外再查询一个可用后端，响应中增加
+`crossCheck` 对比结果；结果很少时自动触发，正常情况保持默认关闭。
 
 返回：
 

@@ -464,6 +464,125 @@ test("fallback search provider aggregates failures and does not run after abort"
   assert.equal(calls, 0);
 });
 
+test("fallback search provider cross-checks only when requested or results are few", async () => {
+  let secondaryCalls = 0;
+  let receivedLimit = 0;
+  const primary: SearchProvider = {
+    name: "primary",
+    async search(query) {
+      return {
+        query,
+        provider: "primary",
+        results: [
+          { title: "A", url: "https://example.com/a", snippet: "a" },
+          { title: "B", url: "https://example.com/b", snippet: "b" }
+        ]
+      };
+    }
+  };
+  const secondary: SearchProvider = {
+    name: "secondary",
+    async search(query, options) {
+      secondaryCalls += 1;
+      receivedLimit = options?.limit ?? 0;
+      return {
+        query,
+        provider: "secondary",
+        results: [
+          { title: "C", url: "https://example.com/c", snippet: "c" }
+        ]
+      };
+    }
+  };
+  const provider = new FallbackSearchProvider([primary, secondary]);
+
+  const normal = await provider.search("test", { limit: 5 });
+  assert.equal(secondaryCalls, 0);
+  assert.equal(normal.crossCheck, undefined);
+
+  const checked = await provider.search("test", {
+    limit: 8,
+    crossCheck: true
+  });
+  assert.equal(secondaryCalls, 1);
+  assert.equal(receivedLimit, 3);
+  assert.deepEqual(checked.crossCheck, {
+    provider: "secondary",
+    reason: "requested",
+    results: [
+      { title: "C", url: "https://example.com/c", snippet: "c" }
+    ]
+  });
+});
+
+test("fallback search provider auto cross-checks when primary returns few results", async () => {
+  const primary: SearchProvider = {
+    name: "primary",
+    async search(query) {
+      return {
+        query,
+        provider: "primary",
+        results: [
+          { title: "Only", url: "https://example.com/only", snippet: "only" }
+        ]
+      };
+    }
+  };
+  const secondary: SearchProvider = {
+    name: "secondary",
+    async search(query) {
+      return {
+        query,
+        provider: "secondary",
+        results: [
+          { title: "More", url: "https://example.com/more", snippet: "more" }
+        ]
+      };
+    }
+  };
+  const response = await new FallbackSearchProvider([
+    primary,
+    secondary
+  ]).search("test");
+
+  assert.equal(response.provider, "primary");
+  assert.equal(response.results.length, 1);
+  assert.equal(response.crossCheck?.provider, "secondary");
+  assert.equal(response.crossCheck?.reason, "few-results");
+  assert.equal(response.crossCheck?.results[0]?.url, "https://example.com/more");
+});
+
+test("requested cross-check failure keeps primary results and reports the error", async () => {
+  const primary: SearchProvider = {
+    name: "primary",
+    async search(query) {
+      return {
+        query,
+        provider: "primary",
+        results: [
+          { title: "A", url: "https://example.com/a", snippet: "a" },
+          { title: "B", url: "https://example.com/b", snippet: "b" }
+        ]
+      };
+    }
+  };
+  const failing: SearchProvider = {
+    name: "secondary",
+    async search() {
+      throw new Error("rate limited");
+    }
+  };
+  const response = await new FallbackSearchProvider([
+    primary,
+    failing
+  ]).search("test", { crossCheck: true });
+
+  assert.equal(response.results.length, 2);
+  assert.equal(response.crossCheck?.provider, "secondary");
+  assert.deepEqual(response.crossCheck?.results, []);
+  assert.match(response.crossCheck?.error ?? "", /secondary: rate limited/);
+});
+
 test("search service defers provider configuration errors until use", () => {
   const savedProvider = process.env.WEB_SEARCH_PROVIDER;
   const savedKey = process.env.TAVILY_API_KEY;

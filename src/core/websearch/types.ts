@@ -9,11 +9,19 @@ export interface SearchResult {
   score?: number;
 }
 
+export interface SearchCrossCheck {
+  provider: string;
+  results: SearchResult[];
+  reason: "requested" | "few-results";
+  error?: string;
+}
+
 export interface SearchResponse {
   query: string;
   provider: string;
   results: SearchResult[];
   answer?: string;
+  crossCheck?: SearchCrossCheck;
 }
 
 export interface SearchOptions {
@@ -23,6 +31,7 @@ export interface SearchOptions {
   timeRange?: "day" | "week" | "month" | "year";
   includeAnswer?: boolean;
   includeContent?: boolean;
+  crossCheck?: boolean;
   signal?: AbortSignal;
 }
 
