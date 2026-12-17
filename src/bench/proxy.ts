@@ -25,7 +25,8 @@ export function installProxyDispatcher(
     new EnvHttpProxyAgent({
       httpProxy: config.httpProxy,
       httpsProxy: config.httpsProxy,
-      noProxy: config.noProxy
+      noProxy: config.noProxy,
+      proxyTunnel: false
     })
   );
   return true;
