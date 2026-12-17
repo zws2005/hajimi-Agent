@@ -28,7 +28,6 @@ const BENCH_SEARCH_LIMIT = 8;
 const BENCH_SEARCH_RESULT_CHARS = 6_000;
 const BENCH_FETCH_MAX_CHARS = 8_000;
 const BENCH_FETCH_RESULT_CHARS = 10_000;
-const BENCH_MAX_TOOL_CALLS = 12;
 const BENCH_MAX_RUN_MS = 140_000;
 const BENCH_IMAGE_MAX_RUN_MS = 30_000;
 
@@ -39,29 +38,9 @@ const IMAGE_TASK_SUFFIX = `本题包含图片附件，图片内容已随用户�
 const TEXT_ONLY_IMAGE_SUFFIX = `本题包含图片附件，但当前模型无法接收图片内容。请根据题目中的文字信息给出最可能的答案；如果文字信息不足，简要说明缺少哪些信息。`;
 
 class BenchToolRegistry extends ToolRegistry {
-  private calls = 0;
-
   constructor(cwd: string) {
     super();
     registerWorkspaceTools(this, cwd);
-  }
-
-  override async execute(
-    call: Parameters<ToolRegistry["execute"]>[0],
-    context: Parameters<ToolRegistry["execute"]>[1]
-  ) {
-    this.calls += 1;
-    if (this.calls > BENCH_MAX_TOOL_CALLS) {
-      return {
-        callId: call.id,
-        name: call.name,
-        content:
-          "已达到本次任务的工具调用上限，请不要再调用工具，立即基于已有信息给出最终答案。",
-        isError: true,
-        durationMs: 0
-      };
-    }
-    return super.execute(call, context);
   }
 }
 
@@ -261,7 +240,7 @@ interface AttemptOptions {
   plugins: readonly AgentPlugin[];
   maxSteps: number;
   minToolCalls: number;
-  maxToolCalls: number;
+  maxToolCalls?: number;
   maxRunMs: number;
   disableTools: boolean;
   maxAttempts: number;
@@ -394,7 +373,6 @@ async function main(): Promise<void> {
       plugins: createBenchPlugins(commonAttempt),
       maxSteps: options.maxSteps,
       minToolCalls: 1,
-      maxToolCalls: BENCH_MAX_TOOL_CALLS,
       maxRunMs: BENCH_MAX_RUN_MS,
       disableTools: false,
       maxAttempts: imageTask ? 2 : 3,
