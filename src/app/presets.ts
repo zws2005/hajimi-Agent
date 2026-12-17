@@ -1,6 +1,10 @@
 import { PresetRegistry, type AgentPreset } from "../core/presets";
 import { createToolExperienceMemoryPlugin } from "../core/plugins/tool-experience-memory";
 import {
+  createImageReadPlugin,
+  type ImageReader
+} from "../core/image-read";
+import {
   createWebFetchPlugin,
   type WebFetchService
 } from "../core/web-fetch";
@@ -15,7 +19,8 @@ export const crawlerPreset: AgentPreset = {
   plugins: [
     createToolExperienceMemoryPlugin(),
     createWebSearchPlugin(),
-    createWebFetchPlugin()
+    createWebFetchPlugin(),
+    createImageReadPlugin()
   ]
 };
 
@@ -27,15 +32,18 @@ export const researchPreset: AgentPreset = {
   plugins: [
     createToolExperienceMemoryPlugin(),
     createWebSearchPlugin(),
-    createWebFetchPlugin()
+    createWebFetchPlugin(),
+    createImageReadPlugin()
   ]
 };
 
 export interface AppPresetOptions {
   webSearchService?: WebSearchService;
   webFetchService?: WebFetchService;
+  imageReadReader?: ImageReader;
   onWebSearchTrace?: (type: string, data?: Record<string, unknown>) => void;
   onWebFetchTrace?: (type: string, data?: Record<string, unknown>) => void;
+  onImageReadTrace?: (type: string, data?: Record<string, unknown>) => void;
   onToolMemoryTrace?: (type: string, data?: Record<string, unknown>) => void;
   memoryStateDirectory?: string;
 }
@@ -55,6 +63,12 @@ export function createAppPresetRegistry(options: AppPresetOptions = {}): PresetR
       createWebFetchPlugin({
         service: options.webFetchService,
         onTrace: options.onWebFetchTrace
+      }),
+      createImageReadPlugin({
+        ...(options.imageReadReader
+          ? { reader: options.imageReadReader }
+          : {}),
+        onTrace: options.onImageReadTrace
       })
     ]
   };
@@ -72,6 +86,12 @@ export function createAppPresetRegistry(options: AppPresetOptions = {}): PresetR
       createWebFetchPlugin({
         service: options.webFetchService,
         onTrace: options.onWebFetchTrace
+      }),
+      createImageReadPlugin({
+        ...(options.imageReadReader
+          ? { reader: options.imageReadReader }
+          : {}),
+        onTrace: options.onImageReadTrace
       })
     ]
   };

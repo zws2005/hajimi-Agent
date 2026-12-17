@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BrowserWebFetchProvider,
   createWebFetchPlugin,
   createWebFetchProvider,
   DeepSeekWebFetchProvider,
   FallbackWebFetchProvider,
   FirecrawlWebFetchProvider,
   HttpWebFetchProvider,
+  isBlockedOrChallengeResult,
   SerperWebFetchProvider,
   TavilyWebFetchProvider,
   WebFetchService,
@@ -87,8 +89,14 @@ test("web-fetch rejects non-HTTP URLs", async () => {
 
 test("web-fetch supports provider selection and custom providers", async () => {
   assert.equal(
-    createWebFetchProvider({ WEB_FETCH_PROVIDER: "http" }).name,
+    createWebFetchProvider({
+      WEB_FETCH_PROVIDER: "http"
+    }).name,
     new HttpWebFetchProvider().name
+  );
+  assert.equal(
+    createWebFetchProvider({ WEB_FETCH_PROVIDER: "browser" }).name,
+    new BrowserWebFetchProvider().name
   );
   assert.throws(
     () => createWebFetchProvider({ WEB_FETCH_PROVIDER: "unknown" }),
@@ -473,7 +481,11 @@ test("web-fetch plugin compact mode caps content and drops metadata", async () =
         content: "正".repeat(20_000),
         headings: ["大标题"],
         links: [{ text: "链接", url: "https://example.com/link" }],
-        images: [{ alt: "封面", url: "https://example.com/cover.png" }],
+        images: [
+          { alt: "封面", url: "https://example.com/cover.png" },
+          { alt: "图标", url: "https://example.com/icon.svg" },
+          { alt: "徽标", url: "https://example.com/favicon.ico" }
+        ],
         contentLength: 20_000,
         truncated: false,
         fetchedAt: "2026-12-10T00:00:00.000Z"
@@ -500,10 +512,33 @@ test("web-fetch plugin compact mode caps content and drops metadata", async () =
     assert.ok(result.content.length <= 10_000 + 20);
     assert.match(result.content, /标题/);
     assert.match(result.content, /2026-12-01/);
-    assert.ok(!result.content.includes("cover.png"));
+    assert.match(result.content, /cover.png/);
+    assert.doesNotMatch(result.content, /icon\.svg/);
+    assert.doesNotMatch(result.content, /favicon\.ico/);
     assert.ok(!result.content.includes("大标题"));
   } finally {
     await plugins.dispose();
+  }
+});
+
+test("web-fetch extracts lazy-loaded images and prefers real sources", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      `<html><body><article><p>正文内容</p></article>
+       <img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E" data-src="https://cdn.example.com/lazy.jpg" alt="懒加载">
+      </body></html>`,
+      { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
+    );
+  try {
+    const result = await new WebFetchService().fetch(
+      "https://example.com/lazy"
+    );
+    assert.deepEqual(result.images, [
+      { alt: "懒加载", url: "https://cdn.example.com/lazy.jpg" }
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
@@ -635,4 +670,61 @@ test("web-fetch service defers provider configuration errors until use", () => {
     if (saved === undefined) delete process.env.WEB_FETCH_PROVIDER;
     else process.env.WEB_FETCH_PROVIDER = saved;
   }
+});
+
+test("fallback web-fetch provider skips challenge and login-wall pages", async () => {
+  const challengeResult: WebFetchResult = {
+    provider: "serper",
+    requestedUrl: "https://www.zhihu.com/question/1",
+    finalUrl: "https://www.zhihu.com/signin",
+    status: 200,
+    contentType: "text/html",
+    title: "安全验证",
+    description: "",
+    author: "",
+    publishedAt: "",
+    language: "zh-CN",
+    content: "请完成安全验证后继续访问",
+    headings: [],
+    links: [],
+    images: [],
+    contentLength: 13,
+    truncated: false,
+    fetchedAt: "2026-12-15T00:00:00.000Z"
+  };
+  assert.equal(isBlockedOrChallengeResult(challengeResult), true);
+  const blocked: WebFetchProvider = {
+    name: "serper",
+    async fetch() {
+      return challengeResult;
+    }
+  };
+  const good: WebFetchProvider = {
+    name: "browser",
+    async fetch(url) {
+      return {
+        ...challengeResult,
+        provider: "browser",
+        requestedUrl: url,
+        finalUrl: url,
+        status: 200,
+        title: "正常页面",
+        content: "这是渲染后的完整正文内容".repeat(10),
+        contentLength: 130
+      };
+    }
+  };
+  const result = await new FallbackWebFetchProvider([blocked, good]).fetch(
+    "https://www.zhihu.com/question/1"
+  );
+  assert.equal(result.provider, "browser");
+  assert.match(result.content, /完整正文/);
+
+  const longArticle: WebFetchResult = {
+    ...challengeResult,
+    title: "如何设计安全验证系统",
+    content: `本文讨论登录和验证码设计。${"正文内容".repeat(200)}`,
+    contentLength: 800
+  };
+  assert.equal(isBlockedOrChallengeResult(longArticle), false);
 });

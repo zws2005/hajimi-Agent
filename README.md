@@ -16,7 +16,7 @@
 - 模糊采集：没给网址时，Agent 先按平台和主题搜索，找到具体内容页后再采集；候选不唯一时列出 2-3 个链接让你选择，不会编造 URL。
 - 只读 web-fetch：读取单个网址正文并返回终端，不生成 `data/pages/` 采集结果。
 - 来源注册表：按域名和 URL 自动选择适配器，新增站点不需要修改 Agent Loop。
-- Agent 工具：LLM 可通过 `web_search` 检索互联网，通过 `web_fetch` 阅读网页，通过 `crawl_url` 保存采集结果。
+- Agent 工具：LLM 可通过 `web_search` 检索互联网，通过 `web_fetch` 阅读网页，通过 `image_read` 识别网页图片中的文字和图表，通过 `crawl_url` 保存采集结果。
 - 联网研究：搜索后自动打开最相关的页面核实正文，再给出带来源链接的结论，避免只依据搜索摘要作答。
 - 持久化历史：保存 Agent Session 和运行 trace，并在 TUI 中浏览。
 - 工具经验记忆：自动把 `web_search`、`web_fetch`、`crawl_url` 的调用指标沉淀到 `data/memory/tools/*.dsh`，不保存原始 query、完整 URL 或网页正文；`after-turn` 会按本轮结果更新置信度和过期时间，并自动压缩、合并重复经验和保留失败经验；设置 `HAJIMI_AGENT_MEMORY_HINTS=1` 后每轮向模型注入最多 3 条高置信度经验（默认关闭）；`before-tool` 会为匹配工具提供只读 `memoryAdvice`，不修改调用参数；TUI `/memory` 可只读查看已沉淀的经验。
@@ -248,6 +248,7 @@ Web Fetch：
 | `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Fetch API |
 | `firecrawl` | `WEB_FETCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Scrape API，返回 Markdown |
 | `serper` | `WEB_FETCH_PROVIDER=serper` + `SERPER_API_KEY` | Serper Scrape API，返回正文、Markdown 和页面元数据 |
+| `browser` | `WEB_FETCH_PROVIDER=browser` | 本地 Chromium 无头渲染动态页/反爬页，复用站点登录 Cookie/Storage State，无需 Key |
 
 为避免配置 LLM Key 后自动产生第三方搜索费用，`tavily`、`deepseek`、
 `firecrawl` 和 `serper` 搜索/抓取后端需要显式设置 `WEB_SEARCH_PROVIDER` 或

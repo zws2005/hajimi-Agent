@@ -1,5 +1,30 @@
 import type { AgentPlugin } from "../plugins/providers/deepseek";
+import type { WebImage } from "../../crawler/web-page-types";
 import { WebFetchService } from "./service";
+
+const COMPACT_IMAGE_LIMIT = 8;
+
+function compactImages(images: readonly WebImage[]): WebImage[] {
+  const selected: WebImage[] = [];
+  const seen = new Set<string>();
+  for (const image of images) {
+    const url = image.url.trim();
+    if (!url || seen.has(url)) continue;
+    const lower = url.toLowerCase();
+    if (
+      lower.startsWith("data:image/svg") ||
+      /\.(?:svg|ico)(?:[?#]|$)/.test(lower) ||
+      /(?:^|[/_.-])(?:favicon|sprite|emoji|icon)(?:[/_.-]|$)/.test(lower)
+    ) {
+      continue;
+    }
+    if (!/^(https?:\/\/|data:image\/)/i.test(url)) continue;
+    seen.add(url);
+    selected.push({ alt: image.alt.trim(), url });
+    if (selected.length >= COMPACT_IMAGE_LIMIT) break;
+  }
+  return selected;
+}
 
 export interface WebFetchPluginOptions {
   service?: WebFetchService;
@@ -44,7 +69,7 @@ export function createWebFetchPlugin(
       context.tools.register({
         name: "web_fetch",
         description: compact
-          ? `只读获取一个 HTTP/HTTPS 网址并返回标题、发布日期和正文，不生成采集输出。同一 URL 不要重复抓取；结果最多约 ${options.maxResultChars ?? 10_000} 字符。`
+          ? `只读获取一个 HTTP/HTTPS 网址并返回标题、发布日期、正文和页面图片链接，不生成采集输出。图片中的文字或图表信息可用 image_read 读取。同一 URL 不要重复抓取；结果最多约 ${options.maxResultChars ?? 10_000} 字符。`
           : "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。同一 URL 不要重复抓取；结果最多约 60000 字符。",
         maxResultChars: options.maxResultChars ?? 60_000,
         parameters: {
@@ -91,11 +116,13 @@ export function createWebFetchPlugin(
               durationMs: Date.now() - startedAt
             });
             if (!compact) return result;
+            const images = compactImages(result.images);
             return {
               title: result.title,
               url: result.finalUrl,
               publishedAt: result.publishedAt,
               content: result.content,
+              ...(images.length > 0 ? { images } : {}),
               truncated: result.truncated
             };
           } catch (error) {

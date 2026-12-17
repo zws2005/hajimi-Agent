@@ -184,15 +184,42 @@ export function parseWebPage(
 
   const images: WebImage[] = [];
   const seenImages = new Set<string>();
-  $("img[src]").each((_, element) => {
+  const resolveImageUrl = (raw: string | undefined): string => {
+    const value = normalizeText(raw);
+    if (!value) return "";
+    if (value.startsWith("data:image/")) {
+      if (value.startsWith("data:image/svg") || value.length > 500_000) return "";
+      return value;
+    }
+    return absoluteUrl(value, finalUrl);
+  };
+  const imageAttributes = [
+    "data-src",
+    "data-original",
+    "data-lazy-src",
+    "data-actualsrc",
+    "src"
+  ];
+  $("img[src], img[data-src], img[data-original], img[data-lazy-src], img[data-actualsrc], img[srcset], img[data-srcset]").each((_, element) => {
     if (images.length >= MAX_IMAGES) return;
-    const resolved = absoluteUrl(
-      normalizeText($(element).attr("src") ?? $(element).attr("data-src")),
-      finalUrl
-    );
+    const $image = $(element);
+    let resolved = "";
+    for (const attribute of imageAttributes) {
+      resolved = resolveImageUrl($image.attr(attribute));
+      if (resolved) break;
+    }
+    if (!resolved) {
+      const srcset = normalizeText(
+        $image.attr("srcset") ?? $image.attr("data-srcset")
+      );
+      for (const candidate of srcset.split(",").reverse()) {
+        resolved = resolveImageUrl(candidate.trim().split(/\s+/)[0]);
+        if (resolved) break;
+      }
+    }
     if (!resolved || seenImages.has(resolved)) return;
     seenImages.add(resolved);
-    images.push({ alt: normalizeText($(element).attr("alt")), url: resolved });
+    images.push({ alt: normalizeText($image.attr("alt")), url: resolved });
   });
 
   return {

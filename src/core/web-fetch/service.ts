@@ -1,4 +1,5 @@
 import { normalizeCrawlUrl } from "../../sources";
+import { BrowserWebFetchProvider } from "./browser";
 import { DeepSeekWebFetchProvider } from "./deepseek";
 import { FallbackWebFetchProvider } from "./fallback";
 import { FirecrawlWebFetchProvider } from "./firecrawl";
@@ -16,6 +17,7 @@ function createSingleWebFetchProvider(
   env: NodeJS.ProcessEnv
 ): WebFetchProvider {
   if (name === "http") return new HttpWebFetchProvider();
+  if (name === "browser") return new BrowserWebFetchProvider();
   if (name === "tavily") {
     if (!env.TAVILY_API_KEY) throw new Error("缺少 TAVILY_API_KEY");
     return new TavilyWebFetchProvider(

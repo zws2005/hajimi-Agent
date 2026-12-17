@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./http";
+export * from "./browser";
 export * from "./firecrawl";
 export * from "./serper";
 export * from "./tavily";

@@ -56,7 +56,7 @@ export function findBrowserExecutable(): string {
   return found;
 }
 
-function parseCookieHeader(cookie: string, url: string): Array<{
+export function parseCookieHeader(cookie: string, url: string): Array<{
   name: string;
   value: string;
   domain: string;
