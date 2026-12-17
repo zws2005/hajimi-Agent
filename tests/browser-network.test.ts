@@ -70,6 +70,33 @@ test("buildBrowserNetworkOptions falls back to HTTP_PROXY and deduplicates noise
   });
 });
 
+test("buildBrowserNetworkOptions disables background network features alongside Playwright defaults", () => {
+  const options = buildBrowserNetworkOptions(
+    { HTTPS_PROXY: "http://proxy.local:8080" } as NodeJS.ProcessEnv,
+    () => false
+  );
+  const featureArgs = options.launchArgs.filter((arg) =>
+    arg.startsWith("--disable-features=")
+  );
+  assert.equal(featureArgs.length, 1);
+  const features = new Set(
+    featureArgs[0].slice("--disable-features=".length).split(",")
+  );
+  for (const feature of [
+    "ImprovedCookieControls",
+    "ThirdPartyStoragePartitioning",
+    "AutofillServerCommunication",
+    "NetworkTimeServiceQuerying",
+    "OptimizationHints",
+    "OptimizationGuideModelExecution"
+  ]) {
+    assert.ok(features.has(feature), `expected disabled feature ${feature}`);
+  }
+  assert.ok(options.launchArgs.includes("--disable-sync"));
+  assert.ok(options.launchArgs.includes("--disable-domain-reliability"));
+  assert.ok(options.launchArgs.includes("--no-pings"));
+});
+
 test("buildBrowserNetworkOptions ignores malformed proxy URLs", () => {
   const options = buildBrowserNetworkOptions(
     { HTTPS_PROXY: "http://[invalid" } as NodeJS.ProcessEnv,

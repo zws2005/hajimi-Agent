@@ -1,4 +1,9 @@
-import { chromium, type Browser, type BrowserContext } from "playwright-core";
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type Page
+} from "playwright-core";
 import { findBrowserExecutable, parseCookieHeader } from "../../comments/browser";
 import {
   getLoginSite,
@@ -107,6 +112,7 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
     };
     signal?.addEventListener("abort", closeOnAbort, { once: true });
     let context: BrowserContext | undefined;
+    let page: Page | undefined;
     const network = buildBrowserNetworkOptions();
     try {
       browser = await chromium.launch({
@@ -141,7 +147,7 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
       if (auth?.cookie) {
         await context.addCookies(parseCookieHeader(auth.cookie, url));
       }
-      const page = await context.newPage();
+      page = await context.newPage();
       let status = 0;
       let contentType = "text/html";
       try {
@@ -205,6 +211,22 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
       };
     } finally {
       signal?.removeEventListener("abort", closeOnAbort);
+      if (page && context && !signal?.aborted) {
+        await page
+          .evaluate(() => {
+            window.stop();
+          })
+          .catch(() => undefined);
+        try {
+          const cdp = await context.newCDPSession(page);
+          await cdp.send("Emulation.setScriptExecutionDisabled", {
+            value: true
+          });
+        } catch {
+          // The page may already be closed or unreachable.
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
       await context?.close().catch(() => undefined);
       await browser?.close().catch(() => undefined);
     }

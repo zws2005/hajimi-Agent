@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { readProxyConfig } from "../bench/proxy";
 
 export interface BrowserProxySettings {
@@ -25,10 +26,43 @@ const CHROMIUM_NOISE_HOSTS = [
 ];
 
 const CHROMIUM_NOISE_DISABLE_FEATURES = [
+  "AutofillServerCommunication",
   "NetworkTimeServiceQuerying",
   "AimServerRequestOnStartupEnabled",
-  "AimServerRequestOnStartup"
+  "AimServerRequestOnStartup",
+  "OptimizationHints",
+  "OptimizationGuideModelExecution",
+  "OptimizationTargetPrediction",
+  "OptimizationGuidePageContentExtraction"
 ];
+
+const CHROMIUM_NOISE_SWITCHES = [
+  "--disable-sync",
+  "--disable-domain-reliability",
+  "--no-pings"
+];
+
+function readPlaywrightDisabledFeatures(): string[] {
+  try {
+    const entry = require.resolve("playwright-core");
+    const switchesPath = path.join(
+      path.dirname(entry),
+      "lib/server/chromium/chromiumSwitches.js"
+    );
+    const loaded = require(switchesPath) as { chromiumSwitches?: string[] };
+    const arg = loaded.chromiumSwitches?.find((value) =>
+      value.startsWith("--disable-features=")
+    );
+    if (!arg) return [];
+    return arg
+      .slice("--disable-features=".length)
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 
 const CUSTOM_CA_ENV_KEYS = [
   "NODE_EXTRA_CA_CERTS",
@@ -108,8 +142,13 @@ export function buildBrowserNetworkOptions(
   const customCa = hasCustomCaBundle(env, fileExists);
   const launchArgs: string[] = [];
   if (parsedProxy) {
+    const disabledFeatures = [
+      ...readPlaywrightDisabledFeatures(),
+      ...CHROMIUM_NOISE_DISABLE_FEATURES
+    ];
     launchArgs.push(
-      `--disable-features=${CHROMIUM_NOISE_DISABLE_FEATURES.join(",")}`
+      `--disable-features=${Array.from(new Set(disabledFeatures)).join(",")}`,
+      ...CHROMIUM_NOISE_SWITCHES
     );
   }
   if (customCa) {
