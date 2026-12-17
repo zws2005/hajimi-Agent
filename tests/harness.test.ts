@@ -65,6 +65,55 @@ test("agent loop runs model -> tool -> model and persists a session", async () =
   }
 });
 
+test("agent loop requires at least one tool call when minToolCalls is set", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-min-tools-test-"));
+  try {
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "min-tools",
+      async complete(request) {
+        calls += 1;
+        if (calls === 1) {
+          return { content: "direct answer", toolCalls: [] };
+        }
+        if (calls === 2) {
+          assert.ok(
+            request.messages.some(
+              (message) =>
+                message.role === "user" &&
+                message.content.includes("必须至少调用一次工具")
+            )
+          );
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
+          };
+        }
+        return { content: "finished", toolCalls: [] };
+      }
+    };
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      minToolCalls: 1,
+      sessionDirectory: directory
+    }).run("run echo");
+    assert.equal(result.output, "finished");
+    assert.equal(calls, 3);
+    assert.equal(result.steps, 3);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("agent loop carries prior conversation into follow-up runs", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-history-test-"));

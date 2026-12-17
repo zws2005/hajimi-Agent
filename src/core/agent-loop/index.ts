@@ -20,6 +20,8 @@ export interface AgentLoopOptions {
   historyCharBudget?: number;
   /** Images attached to the user message (URLs or data URIs). */
   userImages?: readonly string[];
+  /** Minimum tool calls required before a final answer is accepted. */
+  minToolCalls?: number;
   /** Maximum tool calls before a final answer is forced. */
   maxToolCalls?: number;
   /** Wall-clock budget for tool use before a final answer is forced. */
@@ -120,6 +122,7 @@ export class AgentLoop {
   private readonly history: readonly ChatMessage[];
   private readonly historyCharBudget: number;
   private readonly userImages: readonly string[];
+  private readonly minToolCalls: number;
   private readonly maxToolCalls: number;
   private readonly maxRunMs?: number;
   private readonly disableTools: boolean;
@@ -141,6 +144,10 @@ export class AgentLoop {
     this.maxToolCalls = Math.max(
       0,
       Math.floor(options.maxToolCalls ?? Number.POSITIVE_INFINITY)
+    );
+    this.minToolCalls = Math.max(
+      0,
+      Math.floor(options.minToolCalls ?? 0)
     );
     this.maxRunMs =
       options.maxRunMs !== undefined && options.maxRunMs > 0
@@ -245,6 +252,19 @@ export class AgentLoop {
         session.append({ type: "assistant/message", message: assistant });
 
         if (response.toolCalls.length === 0) {
+          if (
+            !this.disableTools &&
+            toolCallsUsed < Math.min(this.minToolCalls, this.maxToolCalls)
+          ) {
+            const reminder: ChatMessage = {
+              role: "user",
+              content:
+                "在给出最终答案前，你必须至少调用一次工具进行检索或核实。请立即调用可用工具，不要直接作答。"
+            };
+            messages.push(reminder);
+            session.append({ type: "user/message", message: reminder });
+            continue;
+          }
           session.append({
             type: "turn/end",
             turnId,
