@@ -33,6 +33,8 @@ export interface RawWebPageRecord {
   content: string;
   headings: WebHeading[];
   links: WebLink[];
+  pagination?: WebLink[];
+  breadcrumb?: WebLink[];
   images: WebImage[];
   extractor: string;
   fetchedAt: string;

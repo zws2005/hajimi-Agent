@@ -204,6 +204,12 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
         content: content.slice(0, maxChars),
         headings: parsed.headings.slice(0, 50).map((heading) => heading.text),
         links: parsed.links.slice(0, 50),
+        ...(parsed.pagination?.length
+          ? { pagination: parsed.pagination.slice(0, 12) }
+          : {}),
+        ...(parsed.breadcrumb?.length
+          ? { breadcrumb: parsed.breadcrumb.slice(0, 8) }
+          : {}),
         images: parsed.images.slice(0, 50),
         contentLength: content.length,
         truncated: content.length > maxChars,

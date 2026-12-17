@@ -31,6 +31,63 @@ const LOGIN_WALL_PATTERNS: readonly RegExp[] = [
   /sign in to continue|sign in to confirm|log in to continue|you must be logged in|login required/i
 ];
 
+const MARKDOWN_IMAGE_PATTERN = /!\[[^\]]*\]\([^)]*\)/g;
+const MARKDOWN_LINK_PATTERN = /\[[^\]]*\]\([^)]*\)/g;
+const URL_PATTERN = /https?:\/\/[^\s)\]]+/g;
+const BOILERPLATE_PATTERNS: readonly RegExp[] = [
+  /版权所有|all rights reserved|copyright\s*(?:©|\(c\))/i,
+  /ICP备|公网安备/i,
+  /(?:^|\s)地\s*址\s*[:：]/,
+  /邮政编码|邮\s*编\s*[:：]/,
+  /(?:联系电话|电\s*话|Tel)\s*[:：]?[^\n]{0,40}\d{3,}/i,
+  /0\d{2,3}[-－—]\s?\d{7,8}/,
+  /(?:邮\s*箱|E-?mail)\s*[:：]?[^\n]{0,60}@/i
+];
+
+function letterCount(text: string): number {
+  return (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
+}
+
+function stripLinksAndUrls(content: string): string {
+  return content
+    .replace(MARKDOWN_IMAGE_PATTERN, " ")
+    .replace(MARKDOWN_LINK_PATTERN, " ")
+    .replace(URL_PATTERN, " ");
+}
+
+function isLowQualityExtractionResult(result: WebFetchResult): boolean {
+  const content = result.content.trim();
+  if (!content) return true;
+  const withoutLinks = stripLinksAndUrls(content);
+  const linkCount = (
+    content.match(/!?\[[^\]]*\]\([^)]*\)/g) ?? []
+  ).length;
+  const proseLetters = letterCount(withoutLinks);
+  if (
+    linkCount >= 8 &&
+    proseLetters < 120 &&
+    proseLetters / Math.max(1, content.length) < 0.08
+  ) {
+    return true;
+  }
+  const boilerplateSignals = BOILERPLATE_PATTERNS.filter((pattern) =>
+    pattern.test(content)
+  ).length;
+  if (boilerplateSignals >= 2 && content.length < 4_000) {
+    const lines = stripLinksAndUrls(content)
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .filter(
+        (line) =>
+          line.length > 0 &&
+          !BOILERPLATE_PATTERNS.some((pattern) => pattern.test(line))
+      );
+    const remaining = [...new Set(lines)].join(" ").replace(/^#+\s*/gm, "");
+    if (letterCount(remaining) < 120) return true;
+  }
+  return content.length < 600 && proseLetters < 24;
+}
+
 export function isBlockedOrChallengeResult(result: WebFetchResult): boolean {
   if (result.status >= 400) return true;
   const content = result.content.replace(/\s+/g, " ").trim();
@@ -95,6 +152,10 @@ export class FallbackWebFetchProvider implements WebFetchProvider {
         }
         if (isBlockedOrChallengeResult(result)) {
           failures.push(`${provider.name}: blocked or challenge page`);
+          continue;
+        }
+        if (isLowQualityExtractionResult(result)) {
+          failures.push(`${provider.name}: low-quality extraction`);
           continue;
         }
         return result;

@@ -64,6 +64,39 @@ test("parses metadata, readable content, links and images from a generic page", 
   assert.equal(page.extractor, "generic");
 });
 
+test("strips non-semantic site chrome and extracts pagination links", () => {
+  const page = parseWebPage(
+    `<!doctype html><html><body>
+      <div class="header"><a href="/">学校首页</a> 学院概况 师资队伍 科学研究</div>
+      <ul class="nav sidebar-nav"><li><a href="/about">学院简介</a></li></ul>
+      <div class="l-content">
+        <ul class="news-list">
+          <li><a href="/notice/1" title="【转发】[数学学院]关于数学竞赛考场安排的完整通知">【转发】[数学学院]关于数学竞赛考场...</a> 2024-09-10</li>
+          <li><a href="/notice/2">本科生通知二</a> 2024-09-09</li>
+        </ul>
+        <div class="page_nav">
+          <a class="prev" href="/list30.htm">&lt;&lt;上一页</a>
+          <a class="next" href="/list32.htm">下一页&gt;&gt;</a>
+        </div>
+      </div>
+      <div class="footer">地址：某市某路 邮政编码：510000 版权所有</div>
+    </body></html>`,
+    "https://example.com/list31.htm"
+  );
+
+  assert.match(page.content, /数学竞赛考场安排的完整通知/);
+  assert.doesNotMatch(page.content, /关于数学竞赛考场\.\.\./);
+  assert.match(page.content, /2024-09-10/);
+  assert.match(page.content, /本科生通知二/);
+  assert.doesNotMatch(page.content, /学院概况/);
+  assert.doesNotMatch(page.content, /学院简介/);
+  assert.doesNotMatch(page.content, /邮政编码/);
+  assert.deepEqual(page.pagination, [
+    { text: "<<上一页", url: "https://example.com/list30.htm" },
+    { text: "下一页>>", url: "https://example.com/list32.htm" }
+  ]);
+});
+
 test("recognizes supported page profiles without coupling them to the crawler loop", () => {
   assert.equal(
     detectWebPageProfile(new URL("https://zh.wikipedia.org/wiki/Test")).id,

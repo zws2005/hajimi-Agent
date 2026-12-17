@@ -19,6 +19,48 @@ export interface WebPageProfile {
   contentSelectors: readonly string[];
 }
 
+const SITE_CHROME_TOKENS = new Set([
+  "header",
+  "site-header",
+  "top-header",
+  "header-top",
+  "header-bar",
+  "topbar",
+  "top-bar",
+  "main-top",
+  "nav",
+  "nav-ul",
+  "nav-list",
+  "nav-bar",
+  "navbar",
+  "navigation",
+  "main-nav",
+  "top-nav",
+  "menu",
+  "main-menu",
+  "sub-menu",
+  "menu-list",
+  "sidebar",
+  "side-bar",
+  "sidebar-nav",
+  "footer",
+  "site-footer",
+  "footer-content",
+  "footer-nav",
+  "breadcrumb",
+  "breadcrumbs",
+  "current-location",
+  "crumb",
+  "crumbs",
+  "copyright"
+]);
+
+const PAGINATION_TEXT_PATTERN =
+  /^(?:首页|第一页|上一页|上页|下一页|下页|尾页|末页|最后一页|<<?上一页|下一页>>?|«|»|‹|›|prev(?:ious)?|next|first|last|\d+)$/i;
+
+const PAGINATION_CLASS_PATTERN =
+  /(?:^|[-_])(?:page|pager|paging|pagination|paginate|first|prev|previous|next|last)(?:$|[-_])/i;
+
 const CONTENT_PROFILES: readonly WebPageProfile[] = [
   {
     id: "wikipedia",
@@ -87,13 +129,60 @@ function extractContent(
     .find("script, style, noscript, template, svg, canvas, iframe, form")
     .remove();
   root
-    .find("nav, footer, aside, [aria-hidden='true'], .advertisement, .ads, .cookie, .sidebar")
+    .find(
+      [
+        "nav, footer, aside, [aria-hidden='true'], .advertisement, .ads, .cookie, .sidebar",
+        "[role='navigation'], [role='banner'], [role='contentinfo'], [role='complementary'], [role='search']"
+      ].join(", ")
+    )
     .remove();
+  root.find("[class], [id]").each((_, element) => {
+    const node = $(element);
+    if (
+      node.find("article, main, [role='main'], .article-content, .post-content")
+        .length > 0
+    ) {
+      return;
+    }
+    const attributes = `${node.attr("class") ?? ""} ${node.attr("id") ?? ""}`;
+    const normalizedAttributes = attributes.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+    const rawTokens = normalizedAttributes.split(/\s+/).filter(Boolean);
+    const tokens = [
+      ...rawTokens,
+      ...rawTokens.flatMap((token) => token.split(/[^a-z0-9]+/)).filter(Boolean)
+    ];
+    if (tokens.some((token) => SITE_CHROME_TOKENS.has(token))) {
+      node.remove();
+    }
+  });
 
   const blocks: string[] = [];
   const seen = new Set<string>();
   root.find("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, td, th").each((_, element) => {
-    const text = normalizeText($(element).text());
+    const node = $(element);
+    let text = normalizeText(node.text());
+    if (/(?:\.{2,}|…)/.test(text)) {
+      let expanded = false;
+      node.find("a[title], [title]").each((__, titled) => {
+        if (expanded) return;
+        const fullTitle = normalizeText($(titled).attr("title"));
+        const shortText = normalizeText($(titled).text());
+        if (!fullTitle || fullTitle === shortText) return;
+        if (shortText && text.includes(shortText)) {
+          text = normalizeText(text.replace(shortText, fullTitle));
+          expanded = true;
+          return;
+        }
+        const prefix = shortText.replace(/(?:\.{2,}|…)+\s*$/, "");
+        const start = prefix ? text.indexOf(prefix) : -1;
+        if (start >= 0) {
+          let end = start + prefix.length;
+          while (end < text.length && /[.…]/.test(text[end]!)) end += 1;
+          text = normalizeText(text.slice(0, start) + fullTitle + text.slice(end));
+          expanded = true;
+        }
+      });
+    }
     if (text.length < 2 || seen.has(text)) return;
     seen.add(text);
     blocks.push(text);
@@ -104,6 +193,76 @@ function extractContent(
     content = normalizeText(root.text());
   }
   return content.slice(0, MAX_CONTENT_CHARS);
+}
+
+
+function extractBreadcrumb(
+  $: cheerio.CheerioAPI,
+  baseUrl: string
+): WebLink[] {
+  const container = $(
+    "[class*='breadcrumb'], [class*='current-location'], [id*='breadcrumb'], .location-path, .position"
+  ).first();
+  if (container.length === 0) return [];
+  const breadcrumb: WebLink[] = [];
+  const seen = new Set<string>();
+  container.find("a[href]").each((_, element) => {
+    if (breadcrumb.length >= 8) return;
+    const $link = $(element);
+    const text = normalizeText($link.text());
+    const url = absoluteUrl(normalizeText($link.attr("href")), baseUrl);
+    if (!text || !url || seen.has(url)) return;
+    seen.add(url);
+    breadcrumb.push({ text, url });
+  });
+  return breadcrumb;
+}
+
+function extractPagination(
+  $: cheerio.CheerioAPI,
+  baseUrl: string
+): WebLink[] {
+  const pagination: WebLink[] = [];
+  const seen = new Set<string>();
+  $("a[href]").each((_, element) => {
+    if (pagination.length >= 12) return;
+    const $link = $(element);
+    const href = normalizeText($link.attr("href"));
+    if (!href || /^(?:#|javascript:|mailto:)/i.test(href)) return;
+    const label =
+      normalizeText($link.text()) ||
+      normalizeText($link.attr("aria-label")) ||
+      normalizeText($link.attr("title"));
+    const classAndId = [
+      normalizeText($link.attr("class")),
+      normalizeText($link.attr("id")),
+      normalizeText($link.attr("rel"))
+    ]
+      .filter(Boolean)
+      .join(" ");
+    let ancestorMatches = false;
+    let parent = $link.parent();
+    for (let depth = 0; depth < 3 && parent.length > 0; depth += 1) {
+      const marker = `${parent.attr("class") ?? ""} ${parent.attr("id") ?? ""}`;
+      if (PAGINATION_CLASS_PATTERN.test(marker)) {
+        ancestorMatches = true;
+        break;
+      }
+      parent = parent.parent();
+    }
+    if (
+      !PAGINATION_TEXT_PATTERN.test(label) &&
+      !PAGINATION_CLASS_PATTERN.test(classAndId) &&
+      !ancestorMatches
+    ) {
+      return;
+    }
+    const url = absoluteUrl(href, baseUrl);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    pagination.push({ text: label, url });
+  });
+  return pagination;
 }
 
 /**
@@ -181,6 +340,8 @@ export function parseWebPage(
     seenLinks.add(resolved);
     links.push({ text: normalizeText($(element).text()), url: resolved });
   });
+  const pagination = extractPagination($, finalUrl);
+  const breadcrumb = extractBreadcrumb($, finalUrl);
 
   const images: WebImage[] = [];
   const seenImages = new Set<string>();
@@ -235,6 +396,8 @@ export function parseWebPage(
     content,
     headings,
     links,
+    pagination,
+    breadcrumb,
     images,
     extractor: profile.id,
     fetchedAt: options.fetchedAt ?? new Date().toISOString()

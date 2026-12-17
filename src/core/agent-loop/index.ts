@@ -563,7 +563,7 @@ export class AgentLoop {
 
       if (signal.aborted) throw new Error("agent run cancelled");
       const summaryInstructionText =
-        `${stopReason}。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。`;
+        `${stopReason}。请不要再调用工具，直接回答用户最初的问题：先给出明确结论，再简要说明关键依据；如果信息不足，请明确说明缺少什么。只总结与问题相关的结论，严禁复制、复述或续写工具返回的网页正文、导航或页脚。`;
       const summaryInstruction: ChatMessage = {
         role: "user",
         content: summaryInstructionText

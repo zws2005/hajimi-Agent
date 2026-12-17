@@ -19,6 +19,8 @@ export interface WebFetchResult {
   content: string;
   headings: string[];
   links: WebLink[];
+  pagination?: WebLink[];
+  breadcrumb?: WebLink[];
   images: WebImage[];
   contentLength: number;
   truncated: boolean;

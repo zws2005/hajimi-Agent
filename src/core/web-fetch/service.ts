@@ -59,6 +59,9 @@ export function createWebFetchProvider(
         .filter(Boolean)
     : ["http"];
   if (names.length === 0) names.push("http");
+  if (names.length > 1 && names.includes("browser") && !names.includes("http")) {
+    names.unshift("http");
+  }
   const providers = names.map((name) =>
     createSingleWebFetchProvider(name, env)
   );

@@ -26,6 +26,17 @@ function compactImages(images: readonly WebImage[]): WebImage[] {
   return selected;
 }
 
+function navigationWarning(breadcrumb: readonly { text: string }[]): string | undefined {
+  for (let index = 1; index < breadcrumb.length; index += 1) {
+    const previous = breadcrumb[index - 1]?.text.trim().replace(/\s+/g, " ");
+    const current = breadcrumb[index]?.text.trim().replace(/\s+/g, " ");
+    if (previous && current && previous === current) {
+      return `面包屑出现相邻重复层级“${previous} > ${current}”，疑似旧版、镜像或别名栏目入口。不要在该入口继续翻页或统计；请补充上级栏目名称重新搜索，或从官网主站导航确认规范栏目入口后再计数。`;
+    }
+  }
+  return undefined;
+}
+
 export interface WebFetchPluginOptions {
   service?: WebFetchService;
   onTrace?: (type: string, data?: Record<string, unknown>) => void;
@@ -69,7 +80,7 @@ export function createWebFetchPlugin(
       context.tools.register({
         name: "web_fetch",
         description: compact
-          ? `只读获取一个 HTTP/HTTPS 网址并返回标题、发布日期、正文和页面图片链接，不生成采集输出。图片中的文字或图表信息可用 image_read 读取。同一 URL 不要重复抓取；结果最多约 ${options.maxResultChars ?? 10_000} 字符。`
+          ? `只读获取一个 HTTP/HTTPS 网址并返回标题、发布日期、正文、页面图片链接、面包屑导航和分页链接，不生成采集输出。若结果包含 warning 字段，必须按提示换用规范栏目入口，不能在该入口继续翻页或统计。图片中的文字或图表信息可用 image_read 读取；翻页时优先使用结果里的 pagination 链接，不要猜测页码参数。同一 URL 不要重复抓取；结果最多约 ${options.maxResultChars ?? 10_000} 字符。`
           : "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。同一 URL 不要重复抓取；结果最多约 60000 字符。",
         maxResultChars: options.maxResultChars ?? 60_000,
         parameters: {
@@ -117,12 +128,18 @@ export function createWebFetchPlugin(
             });
             if (!compact) return result;
             const images = compactImages(result.images);
+            const pagination = (result.pagination ?? []).slice(0, 12);
+            const breadcrumb = (result.breadcrumb ?? []).slice(0, 8);
+            const warning = navigationWarning(breadcrumb);
             return {
               title: result.title,
               url: result.finalUrl,
               publishedAt: result.publishedAt,
+              ...(warning ? { warning } : {}),
               content: result.content,
               ...(images.length > 0 ? { images } : {}),
+              ...(pagination.length > 0 ? { pagination } : {}),
+              ...(breadcrumb.length > 0 ? { breadcrumb } : {}),
               truncated: result.truncated
             };
           } catch (error) {

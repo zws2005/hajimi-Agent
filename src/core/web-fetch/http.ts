@@ -50,6 +50,10 @@ export class HttpWebFetchProvider implements WebFetchProvider {
         content: content.slice(0, maxChars),
         headings: page.headings.slice(0, 50).map((heading) => heading.text),
         links: page.links.slice(0, 50),
+        ...(page.pagination?.length
+          ? { pagination: page.pagination.slice(0, 12) }
+          : {}),
+        ...(page.breadcrumb?.length ? { breadcrumb: page.breadcrumb.slice(0, 8) } : {}),
         images: page.images.slice(0, 50),
         contentLength: content.length,
         truncated: content.length > maxChars,

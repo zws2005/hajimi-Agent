@@ -481,6 +481,13 @@ test("web-fetch plugin compact mode caps content and drops metadata", async () =
         content: "正".repeat(20_000),
         headings: ["大标题"],
         links: [{ text: "链接", url: "https://example.com/link" }],
+        pagination: [{ text: "下一页", url: "https://example.com/page/2" }],
+        breadcrumb: [
+          { text: "首页", url: "https://example.com/" },
+          { text: "计算机学院", url: "https://example.com/college" },
+          { text: "计算机学院", url: "https://example.com/college-old" },
+          { text: "本科生通知", url: "https://example.com/notice" }
+        ],
         images: [
           { alt: "封面", url: "https://example.com/cover.png" },
           { alt: "图标", url: "https://example.com/icon.svg" },
@@ -516,6 +523,10 @@ test("web-fetch plugin compact mode caps content and drops metadata", async () =
     assert.doesNotMatch(result.content, /icon\.svg/);
     assert.doesNotMatch(result.content, /favicon\.ico/);
     assert.ok(!result.content.includes("大标题"));
+    assert.match(result.content, /pagination/);
+    assert.match(result.content, /example\.com\/page\/2/);
+    assert.match(result.content, /"warning"/);
+    assert.match(result.content, /相邻重复层级/);
   } finally {
     await plugins.dispose();
   }
@@ -594,6 +605,11 @@ test("web-fetch provider selection supports a fallback chain", () => {
     TAVILY_API_KEY: "tvly-test"
   });
   assert.equal(provider.name, "firecrawl,tavily");
+  const withBrowser = createWebFetchProvider({
+    WEB_FETCH_PROVIDER: "serper,browser",
+    SERPER_API_KEY: "serper-test"
+  });
+  assert.equal(withBrowser.name, "http,serper,browser");
   assert.throws(
     () =>
       createWebFetchProvider({
@@ -727,4 +743,95 @@ test("fallback web-fetch provider skips challenge and login-wall pages", async (
     contentLength: 800
   };
   assert.equal(isBlockedOrChallengeResult(longArticle), false);
+});
+
+test("fallback web-fetch provider skips navigation-only and footer-only extractions", async () => {
+  const baseResult: WebFetchResult = {
+    provider: "tavily",
+    requestedUrl: "https://example.com/list",
+    finalUrl: "https://example.com/list",
+    status: 200,
+    contentType: "text/markdown",
+    title: "",
+    description: "",
+    author: "",
+    publishedAt: "",
+    language: "",
+    content: "",
+    headings: [],
+    links: [],
+    images: [],
+    contentLength: 0,
+    truncated: false,
+    fetchedAt: "2026-12-17T00:00:00.000Z"
+  };
+  const navigationShell = `${Array.from(
+    { length: 12 },
+    (_item, index) => `- [导航栏目${index}](https://example.com/menu/${index})`
+  ).join("\n")}\n\n栏目`;
+  const footerOnly =
+    "# 通知公告\n\n地址：某市某区某路1号 邮政编码：510000 邮箱：office@example.com\n\n" +
+    "综合事务：020-81182511；教务工作：020-81182588；学生工作：020-81182520。";
+  const excerpts = [navigationShell, footerOnly];
+  let calls = 0;
+  const lowQuality: WebFetchProvider = {
+    name: "tavily",
+    async fetch() {
+      return {
+        ...baseResult,
+        content: excerpts[calls++] ?? "",
+        contentLength: (excerpts[calls - 1] ?? "").length
+      };
+    }
+  };
+  const good: WebFetchProvider = {
+    name: "browser",
+    async fetch(url) {
+      return {
+        ...baseResult,
+        provider: "browser",
+        requestedUrl: url,
+        finalUrl: url,
+        content:
+          "2024-09-18 关于补充公示推荐免试研究生名单的通知\n2024-09-14 关于四六级考试报名的通知",
+        contentLength: 46
+      };
+    }
+  };
+  for (let index = 0; index < 2; index += 1) {
+    const result = await new FallbackWebFetchProvider([
+      lowQuality,
+      good
+    ]).fetch("https://example.com/list");
+    assert.equal(result.provider, "browser");
+    assert.match(result.content, /推荐免试研究生/);
+  }
+
+  let goodCalls = 0;
+  const cleanList: WebFetchProvider = {
+    name: "tavily",
+    async fetch() {
+      goodCalls += 1;
+      return {
+        ...baseResult,
+        content:
+          "2024-09-18 [推免名单公示](https://example.com/1)\n" +
+          "2024-09-14 [四六级报名](https://example.com/2)\n" +
+          "2024-09-13 [推免预报名](https://example.com/3)",
+        contentLength: 110
+      };
+    }
+  };
+  const fallbackGood: WebFetchProvider = {
+    name: "browser",
+    async fetch() {
+      throw new Error("should not be called");
+    }
+  };
+  const cleanResult = await new FallbackWebFetchProvider([
+    cleanList,
+    fallbackGood
+  ]).fetch("https://example.com/list");
+  assert.equal(goodCalls, 1);
+  assert.equal(cleanResult.provider, "tavily");
 });
