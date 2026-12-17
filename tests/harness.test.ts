@@ -900,3 +900,160 @@ test("session persists core events", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("agent loop compacts older tool results before sending requests", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-compact-test-"));
+  try {
+    const requests: ChatMessage[][] = [];
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "compaction",
+      async complete(request) {
+        calls += 1;
+        requests.push(request.messages.map((message) => ({ ...message })));
+        if (calls <= 2) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: `call-${calls}`, name: "big", arguments: { n: calls } }
+            ]
+          };
+        }
+        return { content: "done", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "big",
+      description: "return a large result",
+      parameters: { type: "object", properties: {} },
+      execute(args) {
+        return `${"A".repeat(5000)}END-${String(args.n)}`;
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      maxContextChars: 6000,
+      sessionDirectory: directory
+    }).run("summarize");
+
+    assert.equal(result.output, "done");
+    assert.equal(requests.length, 3);
+    const last = requests[2]!;
+    const total = last.reduce(
+      (sum, message) =>
+        sum +
+        message.content.length +
+        (message.toolCalls ? JSON.stringify(message.toolCalls).length : 0),
+      0
+    );
+    assert.ok(total <= 6300, `request should be compacted, got ${total}`);
+    const requestTools = last.filter((message) => message.role === "tool");
+    assert.equal(requestTools.length, 2);
+    assert.ok(requestTools[0]!.content.includes("上下文已压缩"));
+    assert.ok(requestTools[0]!.content.includes("END-1"));
+    assert.ok(requestTools[1]!.content.includes("END-2"));
+    const storedTools = result.messages.filter(
+      (message) => message.role === "tool"
+    );
+    assert.ok(storedTools.every((message) => message.content.length >= 5000));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop falls back to summary after a model timeout", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-timeout-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "timeout",
+      async complete(request) {
+        requests.push(request);
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
+          };
+        }
+        if (calls === 2) throw new Error("request timed out after 30000 ms");
+        return { content: "基于检索的总结", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      sessionDirectory: directory
+    }).run("use the tool");
+
+    assert.equal(result.output, "基于检索的总结");
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2]?.tools.length, 0);
+    assert.ok(
+      result.session.records.some(
+        (record) =>
+          record.type === "assistant/message" &&
+          record.message.content === "基于检索的总结"
+      )
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop returns collected excerpts when summary also fails", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-timeout-fallback-test-"));
+  try {
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "timeout-all",
+      async complete() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
+          };
+        }
+        throw new Error("request timed out after 30000 ms");
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      sessionDirectory: directory
+    }).run("use the tool");
+
+    assert.equal(calls, 3);
+    assert.ok(result.output.includes("hello"));
+    assert.ok(
+      result.session.records.some((record) => record.type === "turn/end")
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

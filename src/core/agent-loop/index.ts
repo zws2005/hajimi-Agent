@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ToolExecutionResult, ToolRegistry } from "../agent";
 import type { LlmProvider } from "../llm";
-import type { ChatMessage, TokenUsage, ToolCall, TurnTokenUsage } from "../llm/types";
+import type { ChatMessage, LlmResponse, TokenUsage, ToolCall, TurnTokenUsage } from "../llm/types";
 import { PluginRegistry } from "../plugins/providers/deepseek";
 import type { AgentHookResult, AgentPlugin } from "../plugins/providers/deepseek";
 import { SessionLog } from "../session";
@@ -26,6 +26,8 @@ export interface AgentLoopOptions {
   maxToolCalls?: number;
   /** Wall-clock budget for tool use before a final answer is forced. */
   maxRunMs?: number;
+  /** Character budget for messages sent to the model; older tool results are shortened first. */
+  maxContextChars?: number;
   /** Expose no tools to the model. */
   disableTools?: boolean;
 }
@@ -111,6 +113,119 @@ function trimHistory(
   return { messages, omitted: filtered.length - messages.length };
 }
 
+const MIN_TOOL_RESULT_CHARS = 2_000;
+const COMPACTION_MARKER_RESERVE = 48;
+
+function truncateMiddle(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  if (limit <= COMPACTION_MARKER_RESERVE + 20) {
+    return text.slice(0, Math.max(0, limit));
+  }
+  const keep = limit - COMPACTION_MARKER_RESERVE;
+  const headLength = Math.ceil(keep * 0.6);
+  const tailLength = keep - headLength;
+  const head = text.slice(0, headLength);
+  const tail = tailLength > 0 ? text.slice(text.length - tailLength) : "";
+  const omitted = text.length - head.length - tail.length;
+  return `${head}\n…[上下文已压缩，省略 ${omitted} 字符]…\n${tail}`;
+}
+
+/**
+ * Shortens the oldest tool results first so the request stays within budget.
+ * Tool call/result pairing is preserved; only tool content is trimmed.
+ */
+function compactMessages(
+  messages: readonly ChatMessage[],
+  maxChars: number
+): readonly ChatMessage[] {
+  if (maxChars <= 0) return messages;
+  const total = messages.reduce(
+    (sum, message) => sum + messageCharCount(message),
+    0
+  );
+  if (total <= maxChars) return messages;
+  const compacted = messages.map((message) => ({ ...message }));
+  let overflow = total - maxChars;
+  for (const message of compacted) {
+    if (overflow <= 0) break;
+    if (message.role !== "tool" || message.content.length === 0) continue;
+    const minimum = Math.min(message.content.length, MIN_TOOL_RESULT_CHARS);
+    const shrinkable = message.content.length - minimum;
+    if (shrinkable <= 0) continue;
+    const reduction = Math.min(shrinkable, overflow);
+    const target = message.content.length - reduction;
+    const next = truncateMiddle(message.content, target);
+    overflow -= message.content.length - next.length;
+    message.content = next;
+  }
+  return compacted;
+}
+
+function hasToolEvidence(messages: readonly ChatMessage[], turnStart: number): boolean {
+  return messages
+    .slice(turnStart)
+    .some((message) => message.role === "tool" && message.content.trim().length > 0);
+}
+
+function readableExcerpt(content: string, limit: number): string {
+  const trimmed = content.trim();
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed && typeof parsed === "object") {
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.content === "string" && record.content.trim()) {
+        return record.content.trim().slice(0, limit);
+      }
+      if (Array.isArray(record.results)) {
+        const lines = record.results
+          .slice(0, 3)
+          .map((item) => {
+            if (!item || typeof item !== "object") return "";
+            const result = item as Record<string, unknown>;
+            return [result.title, result.snippet]
+              .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+              .join(": ");
+          })
+          .filter(Boolean);
+        if (lines.length > 0) return lines.join("\n").slice(0, limit);
+      }
+      if (typeof record.text === "string" && record.text.trim()) {
+        return record.text.trim().slice(0, limit);
+      }
+    }
+  } catch {
+    // Plain-text tool results are excerpted verbatim.
+  }
+  return trimmed.slice(0, limit);
+}
+
+function buildFallbackOutput(
+  messages: readonly ChatMessage[],
+  turnStart: number,
+  stopReason: string
+): string {
+  const current = messages.slice(turnStart);
+  const assistant = [...current]
+    .reverse()
+    .find(
+      (message) =>
+        message.role === "assistant" &&
+        message.content.trim() &&
+        (!message.toolCalls || message.toolCalls.length === 0)
+    );
+  if (assistant) return assistant.content.trim();
+  const toolMessages = current.filter(
+    (message) => message.role === "tool" && message.content.trim()
+  );
+  if (toolMessages.length > 0) {
+    return toolMessages
+      .slice(-2)
+      .map((message) => readableExcerpt(message.content, 700))
+      .join("\n\n");
+  }
+  return `${stopReason}，未能生成最终总结。`;
+}
+
 export class AgentLoop {
   private readonly provider: LlmProvider;
   private readonly tools: ToolRegistry;
@@ -125,6 +240,7 @@ export class AgentLoop {
   private readonly minToolCalls: number;
   private readonly maxToolCalls: number;
   private readonly maxRunMs?: number;
+  private readonly maxContextChars: number;
   private readonly disableTools: boolean;
 
   constructor(options: AgentLoopOptions) {
@@ -153,6 +269,10 @@ export class AgentLoop {
       options.maxRunMs !== undefined && options.maxRunMs > 0
         ? options.maxRunMs
         : undefined;
+    this.maxContextChars = Math.max(
+      0,
+      Math.round(options.maxContextChars ?? 0)
+    );
     this.disableTools = options.disableTools ?? false;
   }
 
@@ -178,6 +298,7 @@ export class AgentLoop {
       ...history.messages,
       userMessage
     ];
+    const turnMessageStart = messages.length;
     const usage: TurnTokenUsage = {
       promptTokens: 0,
       completionTokens: 0,
@@ -237,11 +358,21 @@ export class AgentLoop {
         });
         this.applySystemGuidance(messages, hookResults);
 
-        const response = await this.provider.complete({
-          messages,
-          tools: this.disableTools ? [] : this.tools.schemas(),
-          signal
-        });
+        let response: LlmResponse;
+        try {
+          response = await this.provider.complete({
+            messages: compactMessages(messages, this.maxContextChars),
+            tools: this.disableTools ? [] : this.tools.schemas(),
+            signal
+          });
+        } catch (error) {
+          if (signal.aborted || !hasToolEvidence(messages, turnMessageStart)) {
+            throw error;
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          stopReason = `模型请求失败（${message}）`;
+          break;
+        }
         accumulateUsage(response);
         const assistant: ChatMessage = {
           role: "assistant",
@@ -338,15 +469,29 @@ export class AgentLoop {
         content:
           `${stopReason}。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。`
       };
-      const summaryResponse = await this.provider.complete({
-        messages: [...messages, summaryInstruction],
-        tools: [],
-        signal
-      });
-      accumulateUsage(summaryResponse);
-      const summary = summaryResponse.content.trim()
-        ? summaryResponse.content
-        : `${stopReason}，未能生成最终总结。`;
+      const summaryResponse = await this.provider
+        .complete({
+          messages: compactMessages(
+            [...messages, summaryInstruction],
+            this.maxContextChars
+          ),
+          tools: [],
+          signal
+        })
+        .catch((error: unknown) => {
+          if (signal.aborted || !hasToolEvidence(messages, turnMessageStart)) {
+            throw error;
+          }
+          return undefined;
+        });
+      if (summaryResponse) {
+        accumulateUsage(summaryResponse);
+      }
+      const summary = summaryResponse
+        ? summaryResponse.content.trim()
+          ? summaryResponse.content
+          : `${stopReason}，未能生成最终总结。`
+        : buildFallbackOutput(messages, turnMessageStart, stopReason);
       const assistant: ChatMessage = { role: "assistant", content: summary };
       messages.push(assistant);
       session.append({ type: "assistant/message", message: assistant });

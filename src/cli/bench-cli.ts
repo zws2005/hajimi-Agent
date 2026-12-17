@@ -28,8 +28,10 @@ const BENCH_SEARCH_LIMIT = 8;
 const BENCH_SEARCH_RESULT_CHARS = 6_000;
 const BENCH_FETCH_MAX_CHARS = 8_000;
 const BENCH_FETCH_RESULT_CHARS = 10_000;
+const BENCH_CONTEXT_MAX_CHARS = 60_000;
 const BENCH_MAX_RUN_MS = 140_000;
 const BENCH_IMAGE_MAX_RUN_MS = 30_000;
+const BENCH_HARD_TIMEOUT_MS = 165_000;
 
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT_MS = 6_000;
@@ -242,15 +244,20 @@ interface AttemptOptions {
   minToolCalls: number;
   maxToolCalls?: number;
   maxRunMs: number;
+  maxContextChars: number;
   disableTools: boolean;
   maxAttempts: number;
   attemptTimeoutMs: number;
+  signal: AbortSignal;
 }
 
-async function runAttempt(options: AttemptOptions): Promise<{
-  result: AgentRunResult;
+interface AttemptOutcome {
+  result?: AgentRunResult;
   events: SessionRecord[];
-}> {
+  error?: string;
+}
+
+async function runAttempt(options: AttemptOptions): Promise<AttemptOutcome> {
   const events: SessionRecord[] = [];
   const provider = new OpenAiCompatibleProvider({
     name: "bench",
@@ -274,6 +281,7 @@ async function runAttempt(options: AttemptOptions): Promise<{
     minToolCalls: options.minToolCalls,
     maxToolCalls: options.maxToolCalls,
     maxRunMs: options.maxRunMs,
+    maxContextChars: options.maxContextChars,
     disableTools: options.disableTools,
     userImages: options.images,
     sessionDirectory: path.resolve(
@@ -297,11 +305,69 @@ async function runAttempt(options: AttemptOptions): Promise<{
       }
     }
   });
-  const result = await loop.run(options.prompt);
-  process.stderr.write(
-    `[bench] steps=${result.steps} tokens=${result.usage.totalTokens}\n`
-  );
-  return { result, events };
+  try {
+    const result = await loop.run(options.prompt, options.signal);
+    process.stderr.write(
+      `[bench] steps=${result.steps} tokens=${result.usage.totalTokens}\n`
+    );
+    return { result, events };
+  } catch (error) {
+    return { events, error: errorMessage(error) };
+  }
+}
+
+function fallbackExcerpt(content: string, limit: number): string {
+  const trimmed = content.trim();
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed && typeof parsed === "object") {
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.content === "string" && record.content.trim()) {
+        return record.content.trim().slice(0, limit);
+      }
+      if (Array.isArray(record.results)) {
+        const lines = record.results
+          .slice(0, 3)
+          .map((item) => {
+            if (!item || typeof item !== "object") return "";
+            const result = item as Record<string, unknown>;
+            return [result.title, result.snippet]
+              .filter(
+                (value): value is string =>
+                  typeof value === "string" && value.trim().length > 0
+              )
+              .join(": ");
+          })
+          .filter(Boolean);
+        if (lines.length > 0) return lines.join("\n").slice(0, limit);
+      }
+    }
+  } catch {
+    // Plain-text results are excerpted verbatim.
+  }
+  return trimmed.slice(0, limit);
+}
+
+function fallbackAnswerFromEvents(events: readonly SessionRecord[]): string {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!;
+    if (
+      event.type === "assistant/message" &&
+      event.message.content.trim() &&
+      !event.message.toolCalls?.length
+    ) {
+      return event.message.content.trim();
+    }
+  }
+  const excerpts: string[] = [];
+  for (let index = events.length - 1; index >= 0 && excerpts.length < 2; index -= 1) {
+    const event = events[index]!;
+    if (event.type === "tool/result" && event.result.content.trim()) {
+      excerpts.unshift(fallbackExcerpt(event.result.content, 700));
+    }
+  }
+  if (excerpts.length > 0) return excerpts.join("\n\n");
+  return "未能在时限内完成该问题的检索与作答。";
 }
 
 async function main(): Promise<void> {
@@ -365,6 +431,11 @@ async function main(): Promise<void> {
     `[bench] model=${options.model} mode=${imageTask ? "image" : "text"} promptChars=${modelPrompt.length} images=${images.length}\n`
   );
 
+  const hardController = new AbortController();
+  const hardTimer = setTimeout(() => {
+    hardController.abort(new Error("本次任务总时限已到"));
+  }, Math.max(1, BENCH_HARD_TIMEOUT_MS - (Date.now() - startedAt)));
+
   try {
     const attempt = await runAttempt({
       ...commonAttempt,
@@ -374,44 +445,70 @@ async function main(): Promise<void> {
       maxSteps: options.maxSteps,
       minToolCalls: 1,
       maxRunMs: BENCH_MAX_RUN_MS,
+      maxContextChars: BENCH_CONTEXT_MAX_CHARS,
       disableTools: false,
-      maxAttempts: imageTask ? 2 : 3,
-      attemptTimeoutMs: imageTask ? 15_000 : 20_000
+      maxAttempts: 2,
+      attemptTimeoutMs: imageTask ? 20_000 : 30_000,
+      signal: hardController.signal
     });
-    answer = attempt.result.output;
-    events = attempt.events;
-  } catch (error) {
-    const message = redact(errorMessage(error), secrets);
-    if (!imageTask) {
+    if (attempt.result) {
+      answer = attempt.result.output;
+      events = attempt.events;
+    } else {
+      const message = redact(attempt.error ?? "unknown error", secrets);
       process.stderr.write(`[bench] agent failed: ${message}\n`);
-      process.exit(1);
+      if (!imageTask) {
+        answer = fallbackAnswerFromEvents(attempt.events);
+        events = attempt.events;
+        process.stderr.write("[bench] using fallback output\n");
+      } else {
+        process.stderr.write(
+          `[bench] image input failed, retrying text-only: ${message}\n`
+        );
+        systemPrompt = `${baseSystemPrompt}\n\n${TEXT_ONLY_IMAGE_SUFFIX}`;
+        const fallback = await runAttempt({
+          ...commonAttempt,
+          systemPrompt,
+          images: [],
+          plugins: [],
+          maxSteps: 1,
+          minToolCalls: 0,
+          maxToolCalls: 0,
+          maxRunMs: BENCH_IMAGE_MAX_RUN_MS,
+          maxContextChars: BENCH_CONTEXT_MAX_CHARS,
+          disableTools: true,
+          maxAttempts: 1,
+          attemptTimeoutMs: 15_000,
+          signal: hardController.signal
+        });
+        if (fallback.result) {
+          answer = fallback.result.output;
+          events = fallback.events;
+        } else {
+          const fallbackMessage = redact(
+            fallback.error ?? "unknown error",
+            secrets
+          );
+          process.stderr.write(`[bench] agent failed: ${fallbackMessage}\n`);
+          const usableFallback = fallback.events.some(
+            (event) =>
+              (event.type === "assistant/message" &&
+                event.message.content.trim().length > 0 &&
+                !event.message.toolCalls?.length) ||
+              (event.type === "tool/result" &&
+                event.result.content.trim().length > 0)
+          );
+          const fallbackEvents = usableFallback
+            ? fallback.events
+            : attempt.events;
+          answer = fallbackAnswerFromEvents(fallbackEvents);
+          events = fallbackEvents;
+          process.stderr.write("[bench] using fallback output\n");
+        }
+      }
     }
-    process.stderr.write(
-      `[bench] image input failed, retrying text-only: ${message}\n`
-    );
-    systemPrompt = `${baseSystemPrompt}\n\n${TEXT_ONLY_IMAGE_SUFFIX}`;
-    try {
-      const fallback = await runAttempt({
-        ...commonAttempt,
-        systemPrompt,
-        images: [],
-        plugins: [],
-        maxSteps: 1,
-        minToolCalls: 0,
-        maxToolCalls: 0,
-        maxRunMs: BENCH_IMAGE_MAX_RUN_MS,
-        disableTools: true,
-        maxAttempts: 1,
-        attemptTimeoutMs: 15_000
-      });
-      answer = fallback.result.output;
-      events = fallback.events;
-    } catch (fallbackError) {
-      process.stderr.write(
-        `[bench] agent failed: ${redact(errorMessage(fallbackError), secrets)}\n`
-      );
-      process.exit(1);
-    }
+  } finally {
+    clearTimeout(hardTimer);
   }
 
   answer = redact(answer, secrets);
