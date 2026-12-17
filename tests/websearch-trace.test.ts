@@ -162,10 +162,73 @@ test("web_search plugin applies bench defaults, caps, and snippet-only mode", as
   assert.equal(received[0]?.limit, 4);
   assert.equal(received[0]?.includeContent, false);
   assert.ok(first.content.length <= 530, `result not capped: ${first.content.length}`);
+  const firstPayload = JSON.parse(first.content) as {
+    results: Array<{ snippet: string }>;
+  };
+  assert.match(firstPayload.results[0]?.snippet ?? "", /\.\.\.\[truncated\]/);
 
   await run({ query: "test", maxResults: 50, includeContent: true });
   assert.equal(received[1]?.limit, 8);
   assert.equal(received[1]?.includeContent, false);
 
+  await registry.dispose();
+});
+
+test("web_search truncation keeps valid JSON and cross-check results", async () => {
+  const fakeService = {
+    name: "tavily,serper",
+    async search(query: string) {
+      return {
+        query,
+        provider: "tavily",
+        results: Array.from({ length: 4 }, (_, index) => ({
+          title: `Primary ${index}`,
+          url: `https://example.com/${index}`,
+          snippet: "甲".repeat(1_500)
+        })),
+        crossCheck: {
+          provider: "serper",
+          reason: "requested",
+          results: [
+            {
+              title: "Cross-check evidence",
+              url: "https://example.com/verify",
+              snippet: "乙".repeat(1_500)
+            }
+          ]
+        }
+      };
+    }
+  } as unknown as WebSearchService;
+
+  const tools = new ToolRegistry();
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, tools);
+  await registry.setup([
+    createWebSearchPlugin({
+      service: fakeService,
+      maxResultChars: 1_500,
+      allowContent: false
+    })
+  ]);
+
+  const result = await tools.execute(
+    {
+      id: "search-cross-check-truncated",
+      name: "web_search",
+      arguments: { query: "test", crossCheck: true }
+    },
+    { sessionId: session.id, signal: new AbortController().signal }
+  );
+
+  assert.equal(result.isError, false);
+  assert.ok(result.content.length <= 1_500);
+  const payload = JSON.parse(result.content) as {
+    results: unknown[];
+    crossCheck?: { provider?: string; results?: Array<{ title: string }> };
+  };
+  assert.equal(payload.results.length, 4);
+  assert.equal(payload.crossCheck?.provider, "serper");
+  assert.equal(payload.crossCheck?.results?.[0]?.title, "Cross-check evidence");
   await registry.dispose();
 });

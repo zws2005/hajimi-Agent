@@ -6,6 +6,8 @@ import type {
 } from "./types";
 
 const MAX_RESULT_CHARS = 12_000;
+const TRUNCATION_SUFFIX = "\n...[truncated]";
+const FIELD_TRUNCATION_SUFFIX = "...[truncated]";
 
 function serialize(value: unknown): string {
   if (typeof value === "string") return value;
@@ -14,6 +16,67 @@ function serialize(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+function maxStringLength(value: unknown): number {
+  if (typeof value === "string") return value.length;
+  if (Array.isArray(value)) {
+    return value.reduce((max, item) => Math.max(max, maxStringLength(item)), 0);
+  }
+  if (value && typeof value === "object") {
+    return Object.values(value).reduce(
+      (max, item) => Math.max(max, maxStringLength(item)),
+      0
+    );
+  }
+  return 0;
+}
+
+function trimLongStrings(value: unknown, limit: number): unknown {
+  if (typeof value === "string") {
+    if (value.length <= limit) return value;
+    if (limit <= 0) return "";
+    if (limit <= FIELD_TRUNCATION_SUFFIX.length) {
+      return FIELD_TRUNCATION_SUFFIX.slice(0, limit);
+    }
+    return `${value.slice(0, limit - FIELD_TRUNCATION_SUFFIX.length)}${FIELD_TRUNCATION_SUFFIX}`;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => trimLongStrings(item, limit));
+  }
+  if (value && typeof value === "object") {
+    const trimmed: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      trimmed[key] = trimLongStrings(item, limit);
+    }
+    return trimmed;
+  }
+  return value;
+}
+
+function truncateResult(value: unknown, maxResultChars: number): string {
+  const serialized = serialize(value);
+  if (serialized.length <= maxResultChars) return serialized;
+  if (value !== null && typeof value === "object") {
+    const longest = maxStringLength(value);
+    if (longest > 0) {
+      let low = 0;
+      let high = Math.min(longest, maxResultChars);
+      let best: string | undefined;
+      while (low <= high) {
+        const limit = Math.floor((low + high) / 2);
+        const candidate = serialize(trimLongStrings(value, limit));
+        if (candidate.length <= maxResultChars) {
+          best = candidate;
+          low = limit + 1;
+        } else {
+          high = limit - 1;
+        }
+      }
+      if (best !== undefined) return best;
+    }
+  }
+  return `${serialized.slice(0, maxResultChars)}${TRUNCATION_SUFFIX}`;
 }
 
 export class ToolRegistry {
@@ -50,15 +113,12 @@ export class ToolRegistry {
 
     try {
       if (context.signal.aborted) throw new Error("tool execution cancelled");
-      const content = serialize(await tool.execute(call.arguments, context));
+      const result = await tool.execute(call.arguments, context);
       const maxResultChars = tool.maxResultChars ?? MAX_RESULT_CHARS;
       return {
         callId: call.id,
         name: call.name,
-        content:
-          content.length > maxResultChars
-            ? `${content.slice(0, maxResultChars)}\n...[truncated]`
-            : content,
+        content: truncateResult(result, maxResultChars),
         isError: false,
         durationMs: Date.now() - startedAt
       };
