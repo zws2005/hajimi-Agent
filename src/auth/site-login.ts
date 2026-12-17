@@ -5,6 +5,7 @@ import { findBrowserExecutable } from "../comments/browser";
 import { getCookieValue, hasCookieValues } from "./cookies";
 import { hasJdAuthCookies } from "../sources/jd-auth";
 import { hasDouyinAuthCookies } from "../sources/douyin-auth";
+import { buildBrowserNetworkOptions } from "../utils/browser-network";
 
 export type LoginSiteId =
   | "jd"
@@ -250,19 +251,23 @@ export async function interactiveLogin(
   };
   options.signal?.addEventListener("abort", closeOnAbort, { once: true });
   try {
+    const network = buildBrowserNetworkOptions();
     browser = await chromium.launch({
       headless: false,
       executablePath: findBrowserExecutable(),
+      ...(network.proxy ? { proxy: network.proxy } : {}),
       args: [
         "--no-sandbox",
         "--disable-dev-shm-usage",
-        "--disable-blink-features=AutomationControlled"
+        "--disable-blink-features=AutomationControlled",
+        ...network.launchArgs
       ],
       ignoreDefaultArgs: ["--enable-automation"]
     });
     const context = await browser.newContext({
       locale: "zh-CN",
-      viewport: { width: 1440, height: 900 }
+      viewport: { width: 1440, height: 900 },
+      ...network.contextOptions
     });
     const page = await context.newPage();
     await page.goto(site.loginUrl, {

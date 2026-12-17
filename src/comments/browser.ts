@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { buildBrowserNetworkOptions } from "../utils/browser-network";
 
 export interface BrowserResponseCapture {
   url: string;
@@ -122,14 +123,18 @@ export async function captureBrowserResponses(
   signal?.addEventListener("abort", closeOnAbort, { once: true });
   try {
     options.onProgress?.("[browser] 启动 Chromium");
+    const network = buildBrowserNetworkOptions();
     browser = await chromium.launch({
       headless: true,
       executablePath: findBrowserExecutable(),
+      ...(network.proxy ? { proxy: network.proxy } : {}),
       args: [
         "--no-sandbox",
         "--disable-dev-shm-usage",
         "--disable-gpu",
-        "--js-flags=--max-old-space-size=384"
+        "--lang=zh-CN",
+        "--js-flags=--max-old-space-size=384",
+        ...network.launchArgs
       ]
     });
     if (signal?.aborted) throw new Error("browser capture cancelled");
@@ -137,6 +142,7 @@ export async function captureBrowserResponses(
       userAgent: options.mobile ? MOBILE_UA : DESKTOP_UA,
       viewport: options.mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
       locale: "zh-CN",
+      ...network.contextOptions,
       ...(options.storageState ? { storageState: options.storageState } : {})
     });
     if (options.cookie) {

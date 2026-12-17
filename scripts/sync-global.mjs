@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,6 +22,37 @@ function sha256(file) {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
+function shellQuote(value) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function writeStandaloneWrappers(prefix, globalPkgRoot) {
+  if (process.platform === "win32") return;
+  const binDir = path.join(prefix, "bin");
+  const nodeBin = process.execPath;
+  const binEntries =
+    typeof pkg.bin === "string"
+      ? { [pkg.name]: pkg.bin }
+      : Object.entries(pkg.bin ?? {});
+  for (const [name, relativeEntry] of binEntries) {
+    const target = path.join(globalPkgRoot, relativeEntry);
+    if (!existsSync(target)) {
+      throw new Error(`全局包入口不存在: ${target}`);
+    }
+    const wrapperPath = path.join(binDir, name);
+    rmSync(wrapperPath, { force: true });
+    writeFileSync(
+      wrapperPath,
+      `#!/bin/sh\nexec ${shellQuote(nodeBin)} ${shellQuote(target)} "$@"\n`
+    );
+    chmodSync(wrapperPath, 0o755);
+    if (!existsSync(wrapperPath)) {
+      throw new Error(`全局包装脚本不存在: ${wrapperPath}`);
+    }
+    console.log(`[sync-global] 包装脚本已写入：${wrapperPath}`);
+  }
+}
+
 console.log(`[sync-global] 构建 ${pkg.name}...`);
 run(["run", "build"]);
 
@@ -34,6 +65,9 @@ const entry = path.join(globalPkgRoot, "dist/src/cli/bench-cli.js");
 if (!existsSync(entry)) {
   throw new Error(`全局包入口不存在: ${entry}`);
 }
+
+const globalPrefix = runText(["prefix", "-g"]);
+writeStandaloneWrappers(globalPrefix, globalPkgRoot);
 
 if (existsSync(envSource)) {
   const envTarget = path.join(globalPkgRoot, ".env");

@@ -7,6 +7,7 @@ import {
   type SiteAuth
 } from "../../auth/site-login";
 import { parseWebPage } from "../../crawler/web-parser";
+import { buildBrowserNetworkOptions } from "../../utils/browser-network";
 import { normalizeText } from "../../utils/normalize";
 import type {
   WebFetchOptions,
@@ -106,10 +107,12 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
     };
     signal?.addEventListener("abort", closeOnAbort, { once: true });
     let context: BrowserContext | undefined;
+    const network = buildBrowserNetworkOptions();
     try {
       browser = await chromium.launch({
         headless: true,
         executablePath: findBrowserExecutable(),
+        ...(network.proxy ? { proxy: network.proxy } : {}),
         args: [
           "--no-sandbox",
           "--disable-dev-shm-usage",
@@ -118,7 +121,8 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
           "--mute-audio",
           "--lang=zh-CN",
           "--disable-blink-features=AutomationControlled",
-          "--js-flags=--max-old-space-size=384"
+          "--js-flags=--max-old-space-size=384",
+          ...network.launchArgs
         ]
       });
       if (signal?.aborted) throw abortedError(signal);
@@ -131,6 +135,7 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
           "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.7",
           ...(options.headers ?? {})
         },
+        ...network.contextOptions,
         ...(auth?.storageState ? { storageState: auth.storageState } : {})
       });
       if (auth?.cookie) {
