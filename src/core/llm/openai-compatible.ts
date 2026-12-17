@@ -22,6 +22,8 @@ export interface OpenAiCompatibleOptions {
   model: string;
   maxTokens?: number;
   maxAttempts?: number;
+  /** Maximum attempts that may end in a local request timeout; defaults to maxAttempts. */
+  maxTimeoutAttempts?: number;
   attemptTimeoutMs?: number;
   retryDelayMs?: number;
   onRetry?: (info: RetryInfo) => void;
@@ -203,13 +205,22 @@ async function requestWithTimeout(
   const controller = new AbortController();
   const onAbort = () => controller.abort(parent.reason);
   parent.addEventListener("abort", onAbort, { once: true });
+  let timedOut = false;
   const timer = setTimeout(() => {
+    timedOut = true;
     controller.abort(new Error(`request timed out after ${timeoutMs} ms`));
   }, timeoutMs);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     const raw = await response.text();
     return { status: response.status, ok: response.ok, raw };
+  } catch (error) {
+    if (timedOut) {
+      const timeoutError = new Error(`request timed out after ${timeoutMs} ms`);
+      timeoutError.name = "TimeoutError";
+      throw timeoutError;
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
     parent.removeEventListener("abort", onAbort);
@@ -223,6 +234,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   private readonly model: string;
   private readonly maxTokens?: number;
   private readonly maxAttempts: number;
+  private readonly maxTimeoutAttempts: number;
   private readonly attemptTimeoutMs: number;
   private readonly retryDelayMs: number;
   private readonly onRetry?: (info: RetryInfo) => void;
@@ -234,6 +246,10 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     this.model = options.model;
     this.maxTokens = options.maxTokens;
     this.maxAttempts = Math.max(1, Math.trunc(options.maxAttempts ?? 2));
+    this.maxTimeoutAttempts = Math.max(
+      1,
+      Math.trunc(options.maxTimeoutAttempts ?? this.maxAttempts)
+    );
     this.attemptTimeoutMs = Math.max(1, Math.trunc(options.attemptTimeoutMs ?? 60_000));
     this.retryDelayMs = Math.max(0, Math.trunc(options.retryDelayMs ?? 500));
     this.onRetry = options.onRetry;
@@ -263,6 +279,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     };
 
     let lastError: Error | undefined;
+    let timeoutFailures = 0;
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
       if (request.signal.aborted) throw abortReason(request.signal, "Aborted");
 
@@ -272,6 +289,10 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       } catch (error) {
         if (request.signal.aborted) throw error;
         lastError = error instanceof Error ? error : new Error(String(error));
+        if (lastError.name === "TimeoutError") {
+          timeoutFailures += 1;
+          if (timeoutFailures >= this.maxTimeoutAttempts) throw lastError;
+        }
         if (attempt < this.maxAttempts) {
           this.notifyRetry(attempt + 1, undefined, lastError.message);
           await delay(this.retryDelayMs * attempt, request.signal);

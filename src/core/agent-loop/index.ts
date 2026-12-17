@@ -117,6 +117,9 @@ function trimHistory(
 
 const MIN_TOOL_RESULT_CHARS = 2_000;
 const COMPACTION_MARKER_RESERVE = 48;
+const FOCUSED_SUMMARY_MAX_CHARS = 16_000;
+const FOCUSED_SUMMARY_SYSTEM_PROMPT =
+  "你是研究助手。只依据提供的任务和工具检索结果，给出简洁、准确、有依据的最终答案；使用与任务相同的语言，结论先行，信息不足时明确说明。不要调用工具，不要编造。";
 
 function truncateMiddle(text: string, limit: number): string {
   if (text.length <= limit) return text;
@@ -167,6 +170,60 @@ function hasToolEvidence(messages: readonly ChatMessage[], turnStart: number): b
   return messages
     .slice(turnStart)
     .some((message) => message.role === "tool" && message.content.trim().length > 0);
+}
+
+/**
+ * Builds a much smaller summary request from the task plus excerpts of the
+ * most recent tool results, so a summary failure on a full context can still
+ * produce a model-written answer instead of raw excerpts.
+ */
+function buildFocusedSummaryMessages(
+  messages: readonly ChatMessage[],
+  turnStart: number,
+  summaryInstruction: string,
+  maxChars: number
+): ChatMessage[] | undefined {
+  const toolMessages = messages
+    .slice(turnStart)
+    .filter((message) => message.role === "tool" && message.content.trim());
+  if (toolMessages.length === 0) return undefined;
+
+  const taskMessage = messages[turnStart - 1];
+  const task =
+    taskMessage?.role === "user" && taskMessage.content.trim()
+      ? taskMessage.content.trim()
+      : "请基于工具结果回答用户任务。";
+  const header = "以下是本次任务已获取的工具结果摘录（按时间顺序，部分内容已截断）：";
+  const originalSystem =
+    messages[0]?.role === "system" ? messages[0].content : "";
+  const baseChars = task.length + summaryInstruction.length + header.length + 200;
+  const systemContent =
+    originalSystem.length > 0 &&
+    originalSystem.length + baseChars <= maxChars * 0.6
+      ? originalSystem
+      : FOCUSED_SUMMARY_SYSTEM_PROMPT;
+  let remaining = maxChars - systemContent.length - baseChars;
+  if (remaining < 200) return undefined;
+
+  const snippetLimit = Math.max(800, Math.min(4_000, Math.floor(remaining / 3)));
+  const blocks: string[] = [];
+  for (let index = toolMessages.length - 1; index >= 0 && remaining >= 100; index -= 1) {
+    const content = toolMessages[index]!.content.trim();
+    const limit = Math.min(snippetLimit, remaining);
+    const snippet = truncateMiddle(content, limit);
+    if (!snippet.trim()) continue;
+    blocks.unshift(snippet);
+    remaining -= snippet.length + 8;
+  }
+  if (blocks.length === 0) return undefined;
+
+  return [
+    { role: "system", content: systemContent },
+    {
+      role: "user",
+      content: `${task}\n\n${header}\n\n${blocks.join("\n\n---\n\n")}\n\n${summaryInstruction}`
+    }
+  ];
 }
 
 function readableExcerpt(content: string, limit: number): string {
@@ -505,32 +562,61 @@ export class AgentLoop {
       }
 
       if (signal.aborted) throw new Error("agent run cancelled");
+      const summaryInstructionText =
+        `${stopReason}。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。`;
       const summaryInstruction: ChatMessage = {
         role: "user",
-        content:
-          `${stopReason}。请不要再调用工具，直接基于目前已经获得的信息给出最终总结；如果信息不足，请明确说明缺少什么。`
+        content: summaryInstructionText
       };
       let summaryResponse: LlmResponse | undefined;
       if (!summaryAbort.signal.aborted && !totalExpired()) {
-        summaryResponse = await this.provider
-          .complete({
+        try {
+          summaryResponse = await this.provider.complete({
             messages: compactMessages(
               [...messages, summaryInstruction],
               this.maxContextChars
             ),
             tools: [],
             signal: summaryAbort.signal
-          })
-          .catch((error: unknown) => {
-            if (signal.aborted) throw error;
-            if (summaryAbort.signal.aborted || totalExpired()) {
-              return undefined;
-            }
-            if (!hasToolEvidence(messages, turnMessageStart)) {
-              throw error;
-            }
-            return undefined;
           });
+        } catch (error) {
+          if (signal.aborted) throw error;
+          if (summaryAbort.signal.aborted || totalExpired()) {
+            summaryResponse = undefined;
+          } else if (!hasToolEvidence(messages, turnMessageStart)) {
+            throw error;
+          } else {
+            const focusedMaxChars =
+              this.maxContextChars > 0
+                ? Math.min(this.maxContextChars, FOCUSED_SUMMARY_MAX_CHARS)
+                : FOCUSED_SUMMARY_MAX_CHARS;
+            const focusedMessages = buildFocusedSummaryMessages(
+              messages,
+              turnMessageStart,
+              summaryInstructionText,
+              focusedMaxChars
+            );
+            if (focusedMessages && !summaryAbort.signal.aborted && !totalExpired()) {
+              try {
+                summaryResponse = await this.provider.complete({
+                  messages: focusedMessages,
+                  tools: [],
+                  signal: summaryAbort.signal
+                });
+              } catch (retryError) {
+                if (signal.aborted) throw retryError;
+                if (
+                  !summaryAbort.signal.aborted &&
+                  !totalExpired() &&
+                  !hasToolEvidence(messages, turnMessageStart)
+                ) {
+                  throw retryError;
+                }
+                summaryResponse = undefined;
+              }
+            }
+          }
+        }
       }
       if (summaryResponse) {
         accumulateUsage(summaryResponse);

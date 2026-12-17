@@ -30,6 +30,7 @@ const BENCH_FETCH_MAX_CHARS = 8_000;
 const BENCH_FETCH_RESULT_CHARS = 10_000;
 const BENCH_CONTEXT_MAX_CHARS = 60_000;
 const BENCH_MAX_RUN_MS = 140_000;
+const BENCH_SUMMARY_RESERVE_MS = 25_000;
 const BENCH_IMAGE_MAX_RUN_MS = 30_000;
 const BENCH_HARD_TIMEOUT_MS = 165_000;
 const BENCH_FINALIZE_MARGIN_MS = 10_000;
@@ -249,6 +250,7 @@ interface AttemptOptions {
   maxContextChars: number;
   disableTools: boolean;
   maxAttempts: number;
+  maxTimeoutAttempts?: number;
   attemptTimeoutMs: number;
   signal: AbortSignal;
 }
@@ -267,6 +269,7 @@ async function runAttempt(options: AttemptOptions): Promise<AttemptOutcome> {
     baseUrl: options.baseUrl,
     model: options.model,
     maxAttempts: options.maxAttempts,
+    maxTimeoutAttempts: options.maxTimeoutAttempts,
     attemptTimeoutMs: options.attemptTimeoutMs,
     onRetry: (info) => {
       process.stderr.write(
@@ -447,6 +450,14 @@ async function main(): Promise<void> {
     );
 
   try {
+    const totalBudgetMs = remainingRunMs();
+    const toolPhaseBudgetMs = Math.max(
+      1,
+      Math.min(
+        BENCH_MAX_RUN_MS,
+        totalBudgetMs - BENCH_SUMMARY_RESERVE_MS
+      )
+    );
     const attempt = await runAttempt({
       ...commonAttempt,
       systemPrompt,
@@ -454,11 +465,12 @@ async function main(): Promise<void> {
       plugins: createBenchPlugins(commonAttempt),
       maxSteps: options.maxSteps,
       minToolCalls: 1,
-      maxRunMs: BENCH_MAX_RUN_MS,
-      maxTotalMs: remainingRunMs(),
+      maxRunMs: toolPhaseBudgetMs,
+      maxTotalMs: totalBudgetMs,
       maxContextChars: BENCH_CONTEXT_MAX_CHARS,
       disableTools: false,
-      maxAttempts: 2,
+      maxAttempts: imageTask ? 2 : 3,
+      maxTimeoutAttempts: 2,
       attemptTimeoutMs: imageTask ? 20_000 : 30_000,
       signal: hardController.signal
     });

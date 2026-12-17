@@ -1137,10 +1137,12 @@ test("agent loop falls back to summary after a model timeout", async () => {
 test("agent loop returns collected excerpts when summary also fails", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-timeout-fallback-test-"));
   try {
+    const requests: LlmRequest[] = [];
     let calls = 0;
     const provider: LlmProvider = {
       name: "timeout-all",
-      async complete() {
+      async complete(request) {
+        requests.push(request);
         calls += 1;
         if (calls === 1) {
           return {
@@ -1167,10 +1169,72 @@ test("agent loop returns collected excerpts when summary also fails", async () =
       sessionDirectory: directory
     }).run("use the tool");
 
-    assert.equal(calls, 3);
+    assert.equal(calls, 4);
+    assert.equal(requests[2]?.tools.length, 0);
+    assert.equal(requests[3]?.tools.length, 0);
+    assert.ok(requests[3]!.messages.every((message) => message.role !== "tool"));
+    assert.ok(
+      requests[3]!.messages.some((message) => message.content.includes("hello"))
+    );
     assert.ok(result.output.includes("hello"));
     assert.ok(
       result.session.records.some((record) => record.type === "turn/end")
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop retries a failed summary with focused tool excerpts", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-summary-retry-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "summary-retry",
+      async complete(request) {
+        requests.push(request);
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "big", arguments: {} }]
+          };
+        }
+        if (calls === 2) throw new Error("HTTP 400: context too long");
+        if (calls === 3) throw new Error("HTTP 400: context too long");
+        return { content: "聚焦上下文后的最终总结", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "big",
+      description: "return a large result",
+      parameters: { type: "object", properties: {} },
+      execute() {
+        return `${"A".repeat(8_000)}KEY-FACT`;
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      maxContextChars: 60_000,
+      sessionDirectory: directory
+    }).run("总结事实");
+
+    assert.equal(calls, 4);
+    assert.equal(result.output, "聚焦上下文后的最终总结");
+    assert.equal(requests[3]?.tools.length, 0);
+    const focusedChars = requests[3]!.messages.reduce(
+      (sum, message) => sum + message.content.length,
+      0
+    );
+    assert.ok(focusedChars <= 16_000, `focused request too large: ${focusedChars}`);
+    assert.ok(
+      requests[3]!.messages.some(
+        (message) => message.role === "user" && message.content.includes("KEY-FACT")
+      )
     );
   } finally {
     await rm(directory, { recursive: true, force: true });

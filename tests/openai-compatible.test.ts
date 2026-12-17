@@ -97,6 +97,48 @@ test("times out a hung attempt and retries", async () => {
   }
 });
 
+test("caps timeout attempts independently of total retry attempts", async () => {
+  let calls = 0;
+  const server = await startServer(() => {
+    calls++;
+  });
+  try {
+    const llm = provider(server.baseUrl, {
+      attemptTimeoutMs: 100,
+      maxAttempts: 3,
+      maxTimeoutAttempts: 2
+    });
+    await assert.rejects(llm.complete(request), /timed out/);
+    assert.equal(calls, 2);
+  } finally {
+    await server.close();
+  }
+});
+
+test("retries a retryable status up to the total attempt budget", async () => {
+  let calls = 0;
+  const server = await startServer((_req, res) => {
+    calls++;
+    if (calls < 3) {
+      res.writeHead(502).end("");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+  });
+  try {
+    const llm = provider(server.baseUrl, {
+      maxAttempts: 3,
+      maxTimeoutAttempts: 2
+    });
+    const response = await llm.complete(request);
+    assert.equal(response.content, "ok");
+    assert.equal(calls, 3);
+  } finally {
+    await server.close();
+  }
+});
+
 test("gives up after exhausting retryable failures", async () => {
   let calls = 0;
   const server = await startServer((_req, res) => {
