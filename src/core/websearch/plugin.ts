@@ -30,7 +30,7 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
       context.tools.register({
         name: "web_search",
         description:
-          "搜索互联网并返回标题、链接和摘要。默认只使用主搜索后端；当结果很少、来源冲突或结论不确定时，可传 crossCheck=true 调用第二个后端对比核实。",
+          "搜索互联网并返回标题、链接和摘要。默认只使用主搜索后端；当主后端结果缺少查询要求的引号关键词、site: 站点或平台来源时，会自动换下一个后端重试。需要对比来源或结论不确定时可传 crossCheck=true 调用第二个后端核实。",
         ...(options.maxResultChars !== undefined
           ? { maxResultChars: options.maxResultChars }
           : {}),

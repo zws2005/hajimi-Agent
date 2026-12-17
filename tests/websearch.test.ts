@@ -552,6 +552,127 @@ test("fallback search provider auto cross-checks when primary returns few result
   assert.equal(response.crossCheck?.results[0]?.url, "https://example.com/more");
 });
 
+test("fallback search provider switches providers when quoted and platform constraints are missing", async () => {
+  let secondaryCalls = 0;
+  let receivedLimit = 0;
+  const primary: SearchProvider = {
+    name: "tavily",
+    async search(query, options) {
+      assert.equal(options?.limit, 8);
+      return {
+        query,
+        provider: "tavily",
+        results: [
+          { title: "王武帝 - LinkedIn", url: "https://www.linkedin.com/in/a", snippet: "王武帝" },
+          { title: "王武帝 - LinkedIn", url: "https://www.linkedin.com/in/b", snippet: "王武帝" },
+          { title: "汉武帝", url: "https://example.com/han", snippet: "刘彻" }
+        ]
+      };
+    }
+  };
+  const secondary: SearchProvider = {
+    name: "serper",
+    async search(query, options) {
+      secondaryCalls += 1;
+      receivedLimit = options?.limit ?? 0;
+      return {
+        query,
+        provider: "serper",
+        results: [
+          { title: "贾南风与武则天", url: "https://www.zhihu.com/question/1", snippet: "同意答主王武帝的看法" },
+          { title: "范进中举", url: "https://www.zhihu.com/question/2", snippet: "更多回答：王武帝" },
+          { title: "零售模式为什么难以复制", url: "https://www.zhihu.com/question/3", snippet: "超市服务与员工福利" }
+        ]
+      };
+    }
+  };
+
+  const response = await new FallbackSearchProvider([
+    primary,
+    secondary
+  ]).search('"王武帝" 知乎 赞同最多 回答', { limit: 8 });
+
+  assert.equal(response.provider, "serper");
+  assert.equal(secondaryCalls, 1);
+  assert.equal(receivedLimit, 8);
+  assert.equal(response.results.length, 3);
+  assert.equal(response.crossCheck, undefined);
+});
+
+test("fallback search provider switches providers when site filter is missing", async () => {
+  let secondaryCalls = 0;
+  const primary: SearchProvider = {
+    name: "primary",
+    async search(query) {
+      return {
+        query,
+        provider: "primary",
+        results: [
+          { title: "王武帝", url: "https://example.com/a", snippet: "王武帝" },
+          { title: "王武帝", url: "https://example.com/b", snippet: "王武帝" }
+        ]
+      };
+    }
+  };
+  const secondary: SearchProvider = {
+    name: "secondary",
+    async search(query) {
+      secondaryCalls += 1;
+      return {
+        query,
+        provider: "secondary",
+        results: [
+          { title: "王武帝 - 知乎", url: "https://www.zhihu.com/people/a", snippet: "王武帝" },
+          { title: "王武帝的回答 - 知乎", url: "https://www.zhihu.com/question/b", snippet: "王武帝" }
+        ]
+      };
+    }
+  };
+
+  const response = await new FallbackSearchProvider([
+    primary,
+    secondary
+  ]).search('site:zhihu.com "王武帝" 回答', { limit: 5 });
+
+  assert.equal(response.provider, "secondary");
+  assert.equal(secondaryCalls, 1);
+});
+
+test("fallback search provider keeps the best effort response when no provider matches constraints", async () => {
+  const primary: SearchProvider = {
+    name: "primary",
+    async search(query) {
+      return {
+        query,
+        provider: "primary",
+        results: [
+          { title: "王武帝", url: "https://www.zhihu.com/people/a", snippet: "王武帝" }
+        ]
+      };
+    }
+  };
+  const secondary: SearchProvider = {
+    name: "secondary",
+    async search(query) {
+      return {
+        query,
+        provider: "secondary",
+        results: [
+          { title: "无关", url: "https://example.com/a", snippet: "无关" }
+        ]
+      };
+    }
+  };
+
+  const response = await new FallbackSearchProvider([
+    primary,
+    secondary
+  ]).search('"王武帝" 知乎 回答', { limit: 5 });
+
+  assert.equal(response.provider, "primary");
+  assert.equal(response.results[0]?.url, "https://www.zhihu.com/people/a");
+});
+
 test("requested cross-check failure keeps primary results and reports the error", async () => {
   const primary: SearchProvider = {
     name: "primary",
