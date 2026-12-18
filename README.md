@@ -73,7 +73,7 @@ npm start
 
 ### 全局命令与同步
 
-把当前项目安装为全局命令 `dsh` / `hajimi-agent`：
+把当前项目安装为全局命令 `hajimi-agent` / `hajimi-Agent`：
 
 ```bash
 npm run sync-global

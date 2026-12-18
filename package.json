@@ -38,7 +38,7 @@
   "main": "dist/src/app/index.js",
   "bin": {
     "hajimi-agent": "dist/src/cli/bench-cli.js",
-    "dsh": "dist/src/cli/bench-cli.js"
+    "hajimi-Agent": "dist/src/cli/bench-cli.js"
   },
   "directories": {
     "test": "tests"
