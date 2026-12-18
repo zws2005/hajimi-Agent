@@ -97,6 +97,40 @@ test("strips non-semantic site chrome and extracts pagination links", () => {
   ]);
 });
 
+test("extracts pagination capacity and jump template from list pages", () => {
+  const page = parseWebPage(
+    `<!doctype html><html><body>
+      <div class="l-content">
+        <ul class="news-list">
+          <li><a href="/notice/1">本科生通知一</a> <span>2024-09-10</span></li>
+        </ul>
+        <ul class="p_paging clearfix">
+          <li class="pages_count">
+            <span>每页 <em class="per_count">14</em> 记录</span>
+            <span>总共 <em class="all_count">814</em> 记录</span>
+          </li>
+          <li class="page_nav">
+            <a class="next" href="/list2.htm">下一页&gt;&gt;</a>
+            <a class="last" href="/list59.htm">尾页</a>
+          </li>
+          <li class="page_jump">
+            <span>页码 <em class="curr_page">1</em>/<em class="all_pages">59</em></span>
+          </li>
+        </ul>
+      </div>
+    </body></html>`,
+    "https://example.com/list1.htm"
+  );
+
+  assert.deepEqual(page.pageInfo, {
+    currentPage: 1,
+    totalPages: 59,
+    pageSize: 14,
+    totalItems: 814,
+    urlTemplate: "https://example.com/list{page}.htm"
+  });
+});
+
 test("recognizes supported page profiles without coupling them to the crawler loop", () => {
   assert.equal(
     detectWebPageProfile(new URL("https://zh.wikipedia.org/wiki/Test")).id,

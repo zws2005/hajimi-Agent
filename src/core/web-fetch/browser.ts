@@ -207,6 +207,7 @@ export class BrowserWebFetchProvider implements WebFetchProvider {
         ...(parsed.pagination?.length
           ? { pagination: parsed.pagination.slice(0, 12) }
           : {}),
+        ...(parsed.pageInfo ? { pageInfo: parsed.pageInfo } : {}),
         ...(parsed.breadcrumb?.length
           ? { breadcrumb: parsed.breadcrumb.slice(0, 8) }
           : {}),

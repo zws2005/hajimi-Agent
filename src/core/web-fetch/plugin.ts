@@ -80,7 +80,7 @@ export function createWebFetchPlugin(
       context.tools.register({
         name: "web_fetch",
         description: compact
-          ? `只读获取一个 HTTP/HTTPS 网址并返回标题、发布日期、正文、页面图片链接、面包屑导航和分页链接，不生成采集输出。若结果包含 warning 字段，必须按提示换用规范栏目入口，不能在该入口继续翻页或统计。图片中的文字或图表信息可用 image_read 读取；翻页时优先使用结果里的 pagination 链接，不要猜测页码参数。同一 URL 不要重复抓取；结果最多约 ${options.maxResultChars ?? 10_000} 字符。`
+          ? `只读获取一个 HTTP/HTTPS 网址并返回标题、发布日期、正文、页面图片链接、面包屑导航、分页链接和分页信息，不生成采集输出。若结果包含 warning 字段，必须按提示换用规范栏目入口，不能在该入口继续翻页或统计。图片中的文字或图表信息可用 image_read 读取；翻页优先使用结果里的 pagination 链接，若返回 pageInfo（totalPages、pageSize、totalItems、urlTemplate），可用其中的页码模板跳转定位，不要猜测未知的查询参数。同一 URL 不要重复抓取；结果最多约 ${options.maxResultChars ?? 10_000} 字符。`
           : "只读获取一个 HTTP/HTTPS 网址并返回状态、标题、摘要、正文、链接和图片链接，不生成采集输出。同一 URL 不要重复抓取；结果最多约 60000 字符。",
         maxResultChars: options.maxResultChars ?? 60_000,
         parameters: {
@@ -139,6 +139,7 @@ export function createWebFetchPlugin(
               content: result.content,
               ...(images.length > 0 ? { images } : {}),
               ...(pagination.length > 0 ? { pagination } : {}),
+              ...(result.pageInfo ? { pageInfo: result.pageInfo } : {}),
               ...(breadcrumb.length > 0 ? { breadcrumb } : {}),
               truncated: result.truncated
             };

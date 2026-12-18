@@ -482,6 +482,13 @@ test("web-fetch plugin compact mode caps content and drops metadata", async () =
         headings: ["大标题"],
         links: [{ text: "链接", url: "https://example.com/link" }],
         pagination: [{ text: "下一页", url: "https://example.com/page/2" }],
+        pageInfo: {
+          currentPage: 1,
+          totalPages: 59,
+          pageSize: 14,
+          totalItems: 814,
+          urlTemplate: "https://example.com/page/{page}"
+        },
         breadcrumb: [
           { text: "首页", url: "https://example.com/" },
           { text: "计算机学院", url: "https://example.com/college" },
@@ -525,6 +532,8 @@ test("web-fetch plugin compact mode caps content and drops metadata", async () =
     assert.ok(!result.content.includes("大标题"));
     assert.match(result.content, /pagination/);
     assert.match(result.content, /example\.com\/page\/2/);
+    assert.match(result.content, /pageInfo/);
+    assert.match(result.content, /page\/\{page\}/);
     assert.match(result.content, /"warning"/);
     assert.match(result.content, /相邻重复层级/);
   } finally {

@@ -53,6 +53,7 @@ export class HttpWebFetchProvider implements WebFetchProvider {
         ...(page.pagination?.length
           ? { pagination: page.pagination.slice(0, 12) }
           : {}),
+        ...(page.pageInfo ? { pageInfo: page.pageInfo } : {}),
         ...(page.breadcrumb?.length ? { breadcrumb: page.breadcrumb.slice(0, 8) } : {}),
         images: page.images.slice(0, 50),
         contentLength: content.length,

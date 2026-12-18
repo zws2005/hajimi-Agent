@@ -13,6 +13,14 @@ export interface WebImage {
   url: string;
 }
 
+export interface WebPageInfo {
+  currentPage?: number;
+  totalPages?: number;
+  pageSize?: number;
+  totalItems?: number;
+  urlTemplate?: string;
+}
+
 /**
  * Site-independent representation of one HTML page.
  *
@@ -34,6 +42,7 @@ export interface RawWebPageRecord {
   headings: WebHeading[];
   links: WebLink[];
   pagination?: WebLink[];
+  pageInfo?: WebPageInfo;
   breadcrumb?: WebLink[];
   images: WebImage[];
   extractor: string;

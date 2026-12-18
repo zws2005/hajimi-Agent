@@ -4,7 +4,8 @@ import type {
   RawWebPageRecord,
   WebHeading,
   WebImage,
-  WebLink
+  WebLink,
+  WebPageInfo
 } from "./web-page-types";
 
 const MAX_CONTENT_CHARS = 120_000;
@@ -265,6 +266,210 @@ function extractPagination(
   return pagination;
 }
 
+function positiveInteger(text: string | undefined): number | undefined {
+  const match = text?.match(/\d+/);
+  if (!match) return undefined;
+  const value = Number(match[0]);
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function findNavigationLink(
+  $: cheerio.CheerioAPI,
+  pagination: readonly WebLink[],
+  baseUrl: string,
+  labelPattern: RegExp,
+  classPattern: RegExp
+): string | undefined {
+  for (const link of pagination) {
+    if (labelPattern.test(link.text)) return link.url;
+  }
+  for (const element of $("a[href]").toArray()) {
+    const $link = $(element);
+    const href = normalizeText($link.attr("href"));
+    if (!href || /^(?:#|javascript:|mailto:)/i.test(href)) continue;
+    const label =
+      normalizeText($link.text()) ||
+      normalizeText($link.attr("aria-label")) ||
+      normalizeText($link.attr("title"));
+    const classAndId = [
+      normalizeText($link.attr("class")),
+      normalizeText($link.attr("id")),
+      normalizeText($link.attr("rel"))
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (!labelPattern.test(label) && !classPattern.test(classAndId)) continue;
+    const url = absoluteUrl(href, baseUrl);
+    if (url) return url;
+  }
+  return undefined;
+}
+
+function deriveUrlTemplate(firstUrl: string, secondUrl: string, baseUrl: string): string | undefined {
+  let first: URL;
+  let second: URL;
+  let base: URL;
+  try {
+    first = new URL(firstUrl);
+    second = new URL(secondUrl);
+    base = new URL(baseUrl);
+  } catch {
+    return undefined;
+  }
+  if (
+    first.origin !== base.origin ||
+    second.origin !== base.origin ||
+    first.origin !== second.origin
+  ) {
+    return undefined;
+  }
+  const firstParts = first.href.split(/(\d+)/);
+  const secondParts = second.href.split(/(\d+)/);
+  if (firstParts.length !== secondParts.length) return undefined;
+  for (let index = 0; index < firstParts.length; index += 2) {
+    if (firstParts[index] !== secondParts[index]) return undefined;
+  }
+  const differing: number[] = [];
+  for (let index = 1; index < firstParts.length; index += 2) {
+    if (firstParts[index] !== secondParts[index]) differing.push(index);
+  }
+  if (differing.length !== 1 || firstParts[differing[0]!] === secondParts[differing[0]!]) {
+    return undefined;
+  }
+  const parts = [...firstParts];
+  parts[differing[0]!] = "{page}";
+  return parts.join("");
+}
+
+function pageNumberFromTemplate(url: string | undefined, template: string | undefined): number | undefined {
+  if (!url || !template) return undefined;
+  const [prefix, suffix] = template.split("{page}");
+  if (prefix === undefined || suffix === undefined) return undefined;
+  if (!url.startsWith(prefix) || !url.endsWith(suffix)) return undefined;
+  const middle = url.slice(prefix.length, url.length - suffix.length);
+  if (middle === "") return 1;
+  if (!/^\d+$/.test(middle)) return undefined;
+  return positiveInteger(middle);
+}
+
+function extractPageInfo(
+  $: cheerio.CheerioAPI,
+  finalUrl: string,
+  pagination: readonly WebLink[]
+): WebPageInfo | undefined {
+  const nextUrl = findNavigationLink(
+    $,
+    pagination,
+    finalUrl,
+    /下一页|下页|next|›|»/i,
+    /(?:^|[-_])(?:next|pagination-next|page-next)(?:$|[-_])/i
+  );
+  const lastUrl = findNavigationLink(
+    $,
+    pagination,
+    finalUrl,
+    /尾页|末页|最后一页|last|final/i,
+    /(?:^|[-_])(?:last|pagination-last|page-last)(?:$|[-_])/i
+  );
+  const prevUrl = findNavigationLink(
+    $,
+    pagination,
+    finalUrl,
+    /上一页|上页|prev/i,
+    /(?:^|[-_])(?:prev|previous|pagination-prev|page-prev)(?:$|[-_])/i
+  );
+
+  let urlTemplate: string | undefined;
+  for (const [first, second] of [
+    [nextUrl, lastUrl],
+    [prevUrl, nextUrl],
+    [finalUrl, nextUrl]
+  ] as const) {
+    if (!first || !second) continue;
+    urlTemplate = deriveUrlTemplate(first, second, finalUrl);
+    if (urlTemplate) break;
+  }
+
+  const paginationTexts: string[] = [];
+  const seenTexts = new Set<string>();
+  for (const selector of [
+    ".pages_count",
+    ".page_jump",
+    ".pagination",
+    ".paging",
+    ".pager",
+    ".page_nav",
+    ".page-nav",
+    ".page-info",
+    "[class*='pagination']",
+    "[class*='paging']",
+    "[class*='page-nav']"
+  ]) {
+    $(selector).each((_, element) => {
+      const text = normalizeText($(element).text());
+      if (!text || seenTexts.has(text)) return;
+      seenTexts.add(text);
+      paginationTexts.push(text);
+    });
+  }
+  const text = paginationTexts.join(" | ").slice(0, 1200);
+
+  let currentPage = positiveInteger(
+    normalizeText($(".curr_page, .current-page, .page-numbers.current").first().text())
+  );
+  let totalPages = positiveInteger(
+    normalizeText($(".all_pages, .total-pages, .page-count").first().text())
+  );
+  const fraction =
+    text.match(/(?:页码|page)\s*(\d+)\s*\/\s*(\d+)/i) ??
+    text.match(/(?:^|[^\d/])(\d+)\s*\/\s*(\d+)(?:[^\d/]|$)/);
+  const pageOf =
+    text.match(/page\s*(\d+)\s*of\s*(\d+)/i) ??
+    text.match(/第\s*(\d+)\s*页[^0-9]{0,12}共\s*(\d+)\s*页/);
+  if (fraction) {
+    currentPage ??= positiveInteger(fraction[1]);
+    totalPages ??= positiveInteger(fraction[2]);
+  }
+  if (pageOf) {
+    currentPage ??= positiveInteger(pageOf[1]);
+    totalPages ??= positiveInteger(pageOf[2]);
+  }
+  totalPages ??= positiveInteger(text.match(/(?:共|总)\s*(\d+)\s*页/)?.[1]);
+
+  const pageSize =
+    positiveInteger(normalizeText($(".per_count, .page-size, .per-page").first().text())) ??
+    positiveInteger(
+      text.match(/(?:每页|per\s*page)\s*(\d+)/i)?.[1] ??
+        text.match(/(\d+)\s*(?:条|项|记录)\s*\/\s*页/)?.[1]
+    );
+  const totalItems =
+    positiveInteger(
+      normalizeText($(".all_count, .total-count, .total-items").first().text()).match(
+        /(?:总共|共|总计|合计)\s*(?:约|有)?\s*(\d+)\s*(?:条|项|记录)/
+      )?.[1] ??
+        text.match(/(?:总共|共|总计|合计)\s*(?:约|有)?\s*(\d+)\s*(?:条|项|记录)/)?.[1] ??
+        text.match(/(?:total|of)\s*(\d+)\s*(?:items?|results?|records?)/i)?.[1]
+    );
+
+  currentPage ??= pageNumberFromTemplate(finalUrl, urlTemplate);
+  if (!totalPages && lastUrl && urlTemplate) {
+    totalPages = pageNumberFromTemplate(lastUrl, urlTemplate);
+  }
+
+  const info: WebPageInfo = {};
+  if (currentPage !== undefined) info.currentPage = currentPage;
+  if (totalPages !== undefined) info.totalPages = totalPages;
+  if (pageSize !== undefined) info.pageSize = pageSize;
+  if (totalItems !== undefined) info.totalItems = totalItems;
+  if (urlTemplate) info.urlTemplate = urlTemplate;
+  return info.totalPages !== undefined ||
+    info.totalItems !== undefined ||
+    info.pageSize !== undefined ||
+    info.urlTemplate !== undefined
+    ? info
+    : undefined;
+}
+
 /**
  * Extract the fields needed by 哈吉米-Agent from an arbitrary HTML page.
  * Site-specific parsing can still be added as a CrawlSource when a page needs
@@ -341,6 +546,7 @@ export function parseWebPage(
     links.push({ text: normalizeText($(element).text()), url: resolved });
   });
   const pagination = extractPagination($, finalUrl);
+  const pageInfo = extractPageInfo($, finalUrl, pagination);
   const breadcrumb = extractBreadcrumb($, finalUrl);
 
   const images: WebImage[] = [];
@@ -397,6 +603,7 @@ export function parseWebPage(
     headings,
     links,
     pagination,
+    ...(pageInfo ? { pageInfo } : {}),
     breadcrumb,
     images,
     extractor: profile.id,

@@ -125,6 +125,7 @@ function webFetchResultToRecord(result: WebFetchResult): RawWebPageRecord {
     headings: result.headings.map((text) => ({ level: 0, text })),
     links: result.links,
     ...(result.pagination?.length ? { pagination: result.pagination } : {}),
+    ...(result.pageInfo ? { pageInfo: result.pageInfo } : {}),
     ...(result.breadcrumb?.length ? { breadcrumb: result.breadcrumb } : {}),
     images: result.images,
     extractor: result.provider,
