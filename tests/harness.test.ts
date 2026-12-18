@@ -260,7 +260,7 @@ test("agent loop asks for a final summary when it reaches the maximum steps", as
     const summaryMessages = requests[2]!.messages;
     assert.match(
       summaryMessages[summaryMessages.length - 1]?.content ?? "",
-      /最终总结/
+      /已达到工具调用步数上限/
     );
     assert.ok(summaryMessages.some((message) => message.role === "tool"));
     assert.equal(

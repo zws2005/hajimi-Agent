@@ -555,6 +555,13 @@ export class AgentLoop {
           await plugins.emit("after-tool", { call, result, turnId, step });
         }
         toolCallsUsed += response.toolCalls.length;
+        if (signal.aborted) throw new Error("agent run cancelled");
+        if (stepAbort.signal.aborted) {
+          stopReason = totalExpired()
+            ? "已达到本次任务总时限"
+            : "已达到本次任务的时间预算";
+          break;
+        }
         if (toolCallsUsed >= this.maxToolCalls) {
           stopReason = "已达到工具调用数量上限";
           break;
