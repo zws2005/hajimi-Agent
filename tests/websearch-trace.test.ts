@@ -60,6 +60,50 @@ test("web_search plugin records detailed trace events", async () => {
   await registry.dispose();
 });
 
+test("web_search plugin hides provider answers unless explicitly enabled", async () => {
+  const received: Array<Record<string, unknown>> = [];
+  const fakeService = {
+    name: "tavily",
+    async search(query: string, options: Record<string, unknown>) {
+      received.push(options);
+      return {
+        query,
+        provider: "tavily",
+        results: [{ title: "Example", url: "https://example.com", snippet: "snippet" }],
+        answer: "unverified provider answer"
+      };
+    }
+  } as unknown as WebSearchService;
+
+  const tools = new ToolRegistry();
+  const session = new SessionLog({ cwd: "/tmp" });
+  const registry = new PluginRegistry(session, tools);
+  await registry.setup([createWebSearchPlugin({ service: fakeService })]);
+  const hidden = await tools.execute(
+    { id: "search-answer-hidden", name: "web_search", arguments: { query: "test" } },
+    { sessionId: session.id, signal: new AbortController().signal }
+  );
+  assert.equal(received[0]?.includeAnswer, false);
+  assert.equal(hidden.isError, false);
+  const hiddenPayload = JSON.parse(hidden.content) as Record<string, unknown>;
+  assert.equal("answer" in hiddenPayload, false);
+  await registry.dispose();
+
+  const allowedTools = new ToolRegistry();
+  const allowedRegistry = new PluginRegistry(session, allowedTools);
+  await allowedRegistry.setup([
+    createWebSearchPlugin({ service: fakeService, allowAnswer: true })
+  ]);
+  const allowed = await allowedTools.execute(
+    { id: "search-answer-allowed", name: "web_search", arguments: { query: "test" } },
+    { sessionId: session.id, signal: new AbortController().signal }
+  );
+  assert.equal(received[1]?.includeAnswer, true);
+  const allowedPayload = JSON.parse(allowed.content) as { answer?: string };
+  assert.equal(allowedPayload.answer, "unverified provider answer");
+  await allowedRegistry.dispose();
+});
+
 test("web_search plugin exposes cross-check results and trace summary", async () => {
   const traceData: Array<{ type: string; data?: Record<string, unknown> }> = [];
   const fakeService = {

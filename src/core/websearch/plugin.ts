@@ -1,5 +1,6 @@
 import type { AgentPlugin } from "../plugins/providers/deepseek";
 import { WebSearchService } from "./service";
+import type { SearchResponse } from "./types";
 
 export interface WebSearchPluginOptions {
   service?: WebSearchService;
@@ -12,6 +13,8 @@ export interface WebSearchPluginOptions {
   maxResultChars?: number;
   /** When false, ignore includeContent so search stays snippet-only. */
   allowContent?: boolean;
+  /** Include provider-generated answer/AI summaries in tool output. */
+  allowAnswer?: boolean;
 }
 
 function clampInteger(value: number, min: number, max: number): number {
@@ -24,13 +27,14 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
   const defaultMaxResults = clampInteger(options.defaultMaxResults ?? 5, 1, 20);
   const maxResultsLimit = clampInteger(options.maxResultsLimit ?? 20, 1, 20);
   const allowContent = options.allowContent ?? true;
+  const allowAnswer = options.allowAnswer ?? false;
   return {
     name: "web-search",
     setup(context) {
       context.tools.register({
         name: "web_search",
         description:
-          "搜索互联网并返回标题、链接和摘要。默认只使用主搜索后端；当主后端结果缺少查询要求的引号关键词、site: 站点或平台来源时，会自动换下一个后端重试。需要对比来源或结论不确定时可传 crossCheck=true 调用第二个后端核实。",
+          `搜索互联网并返回标题、链接和摘要。默认只使用主搜索后端；当主后端结果缺少查询要求的引号关键词、site: 站点或平台来源时，会自动换下一个后端重试。需要对比来源或结论不确定时可传 crossCheck=true 调用第二个后端核实。${allowAnswer ? "" : "工具不会返回搜索服务商生成的结论性摘要，必须依据结果链接、摘要和网页原文自行核实。"}`,
         ...(options.maxResultChars !== undefined
           ? { maxResultChars: options.maxResultChars }
           : {}),
@@ -88,6 +92,7 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
               limit: maxResults,
               topic,
               includeContent,
+              includeAnswer: allowAnswer,
               crossCheck,
               signal: execution.signal
             });
@@ -109,7 +114,10 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
                 : {}),
               durationMs: Date.now() - startedAt
             });
-            return response;
+            if (allowAnswer) return response;
+            const verifiedOnly: SearchResponse = { ...response };
+            delete verifiedOnly.answer;
+            return verifiedOnly;
           } catch (error) {
             onTrace?.("websearch/error", {
               query,

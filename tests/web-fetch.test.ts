@@ -685,6 +685,78 @@ test("fallback web-fetch provider falls back on failures and aggregates errors",
   );
 });
 
+test("fallback web-fetch provider times out a slow provider and continues", async () => {
+  const baseResult: WebFetchResult = {
+    provider: "tavily",
+    requestedUrl: "https://example.com",
+    finalUrl: "https://example.com",
+    status: 200,
+    contentType: "text/markdown",
+    title: "Title",
+    description: "",
+    author: "",
+    publishedAt: "",
+    language: "",
+    content: "content",
+    headings: [],
+    links: [],
+    images: [],
+    contentLength: 7,
+    truncated: false,
+    fetchedAt: "2026-12-20T00:00:00.000Z"
+  };
+  const slow: WebFetchProvider = {
+    name: "http",
+    async fetch(_url, options) {
+      return await new Promise<WebFetchResult>((_resolve, reject) => {
+        options?.signal?.addEventListener(
+          "abort",
+          () => {
+            const error = new Error("aborted");
+            error.name = "AbortError";
+            reject(error);
+          },
+          { once: true }
+        );
+      });
+    }
+  };
+  const fast: WebFetchProvider = {
+    name: "tavily",
+    async fetch() {
+      return baseResult;
+    }
+  };
+  const startedAt = Date.now();
+  const result = await new FallbackWebFetchProvider([slow, fast], {
+    providerTimeoutMs: 30,
+    totalTimeoutMs: 500
+  }).fetch("https://example.com");
+  assert.equal(result.provider, "tavily");
+  assert.ok(Date.now() - startedAt < 500);
+
+  const slowAgain: WebFetchProvider = {
+    name: "http",
+    async fetch(_url, options) {
+      return await new Promise<WebFetchResult>((_resolve, reject) => {
+        options?.signal?.addEventListener(
+          "abort",
+          () => reject(new Error("aborted")),
+          { once: true }
+        );
+      });
+    }
+  };
+  await assert.rejects(
+    () =>
+      new FallbackWebFetchProvider([slowAgain], {
+        providerTimeoutMs: 25,
+        totalTimeoutMs: 200
+      }).fetch("https://example.com"),
+    /All web fetch providers failed: http: timed out after 25ms/
+  );
+});
+
 test("web-fetch service defers provider configuration errors until use", () => {
   const saved = process.env.WEB_FETCH_PROVIDER;
   process.env.WEB_FETCH_PROVIDER = "unknown";

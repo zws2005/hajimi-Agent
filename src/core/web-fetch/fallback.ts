@@ -11,10 +11,6 @@ function abortedError(signal: AbortSignal): Error {
   return error;
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
-
 const STRONG_CHALLENGE_PATTERNS: readonly RegExp[] = [
   /请完成.{0,8}(?:安全|人机|滑块|滑动)?验证|拖动滑块|滑动验证|滑块验证|人机验证/i,
   /verify (?:that )?you are (?:a )?human|checking your browser|just a moment|attention required|access denied|request blocked|unusual traffic/i,
@@ -121,17 +117,78 @@ export function isBlockedOrChallengeResult(result: WebFetchResult): boolean {
   return false;
 }
 
+const DEFAULT_PROVIDER_TIMEOUT_MS = 15_000;
+const DEFAULT_TOTAL_TIMEOUT_MS = 40_000;
+
+export interface FallbackWebFetchProviderOptions {
+  /** Maximum time spent on one provider before trying the next one. */
+  providerTimeoutMs?: number;
+  /** Maximum time spent across the whole fallback chain. */
+  totalTimeoutMs?: number;
+}
+
 export class FallbackWebFetchProvider implements WebFetchProvider {
-  constructor(private readonly providers: readonly WebFetchProvider[]) {
+  private readonly providerTimeoutMs: number;
+  private readonly totalTimeoutMs: number;
+
+  constructor(
+    private readonly providers: readonly WebFetchProvider[],
+    options: FallbackWebFetchProviderOptions = {}
+  ) {
     if (providers.length === 0) {
       throw new Error(
         "FallbackWebFetchProvider requires at least one provider"
       );
     }
+    this.providerTimeoutMs = Math.max(
+      1,
+      Math.floor(options.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS)
+    );
+    this.totalTimeoutMs = Math.max(
+      1,
+      Math.floor(options.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS)
+    );
   }
 
   get name(): string {
     return this.providers.map((provider) => provider.name).join(",");
+  }
+
+  private async fetchWithTimeout(
+    provider: WebFetchProvider,
+    url: string,
+    options: WebFetchOptions,
+    timeoutMs: number
+  ): Promise<WebFetchResult> {
+    const controller = new AbortController();
+    const timeoutError = new Error(`timed out after ${timeoutMs}ms`);
+    timeoutError.name = "TimeoutError";
+    let timedOut = false;
+    const abortFromParent = (): void => controller.abort(options.signal?.reason);
+    if (options.signal?.aborted) throw abortedError(options.signal);
+    options.signal?.addEventListener("abort", abortFromParent, { once: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort(timeoutError);
+        reject(timeoutError);
+      }, timeoutMs);
+    });
+    timeoutPromise.catch(() => undefined);
+    try {
+      const fetchPromise = provider.fetch(url, {
+        ...options,
+        signal: controller.signal
+      });
+      fetchPromise.catch(() => undefined);
+      return await Promise.race([fetchPromise, timeoutPromise]);
+    } catch (error) {
+      throw timedOut ? timeoutError : error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abortFromParent);
+    }
   }
 
   async fetch(
@@ -139,11 +196,23 @@ export class FallbackWebFetchProvider implements WebFetchProvider {
     options: WebFetchOptions = {}
   ): Promise<WebFetchResult> {
     const failures: string[] = [];
+    const startedAt = Date.now();
     for (let index = 0; index < this.providers.length; index += 1) {
       if (options.signal?.aborted) throw abortedError(options.signal);
+      const remainingMs =
+        this.totalTimeoutMs - (Date.now() - startedAt);
+      if (remainingMs <= 0) {
+        failures.push("fallback chain: total timeout exceeded");
+        break;
+      }
       const provider = this.providers[index]!;
       try {
-        const result = await provider.fetch(url, options);
+        const result = await this.fetchWithTimeout(
+          provider,
+          url,
+          options,
+          Math.min(this.providerTimeoutMs, remainingMs)
+        );
         const isLast = index === this.providers.length - 1;
         if (isLast) return result;
         if (result.content.trim().length === 0) {
@@ -161,7 +230,6 @@ export class FallbackWebFetchProvider implements WebFetchProvider {
         return result;
       } catch (error) {
         if (options.signal?.aborted) throw abortedError(options.signal);
-        if (isAbortError(error)) throw error;
         failures.push(
           `${provider.name}: ${error instanceof Error ? error.message : String(error)}`
         );
