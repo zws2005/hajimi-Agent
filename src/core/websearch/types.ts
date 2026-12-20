@@ -12,7 +12,7 @@ export interface SearchResult {
 export interface SearchCrossCheck {
   provider: string;
   results: SearchResult[];
-  reason: "requested" | "few-results";
+  reason: "requested" | "few-results" | "restricted-results";
   error?: string;
 }
 

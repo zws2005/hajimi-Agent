@@ -59,7 +59,7 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
             crossCheck: {
               type: "boolean",
               description:
-                "当结果很少、来源互相冲突或结论不确定时设为 true，额外调用第二个搜索后端对比核实；默认 false"
+                "当结果很少、来源互相冲突或结论不确定时设为 true，额外调用第二个搜索后端对比核实；结果被登录墙拦截时会自动切换到其他搜索后端并用精简查询重试；默认 false"
             }
           },
           required: ["query"]

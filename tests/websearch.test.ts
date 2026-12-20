@@ -552,6 +552,67 @@ test("fallback search provider auto cross-checks when primary returns few result
   assert.equal(response.crossCheck?.results[0]?.url, "https://example.com/more");
 });
 
+test("fallback search provider switches with a simplified query when primary results are login-gated", async () => {
+  let secondaryCalls = 0;
+  let receivedQuery = "";
+  const primary: SearchProvider = {
+    name: "tavily",
+    async search(query) {
+      return {
+        query,
+        provider: "tavily",
+        results: [
+          {
+            title: "某用户 - 知乎",
+            url: "https://www.zhihu.com/people/example/answers?sort_by=votes_up",
+            snippet: "他的回答 按时间排序 请登录后查看 登录/注册"
+          },
+          {
+            title: "某用户 - 知乎",
+            url: "https://www.zhihu.com/people/example/answers",
+            snippet: "动态 回答 1,476 请登录后查看 登录"
+          }
+        ]
+      };
+    }
+  };
+  const secondary: SearchProvider = {
+    name: "serper",
+    async search(query) {
+      secondaryCalls += 1;
+      receivedQuery = query;
+      return {
+        query,
+        provider: "serper",
+        results: [
+          {
+            title: "某主题为什么难以复制？",
+            url: "https://www.zhihu.com/question/1",
+            snippet: "某用户 · 赞同1.6 万"
+          },
+          {
+            title: "某用户赞同过的回答",
+            url: "https://www.zhihu.com/question/2",
+            snippet: "某用户 赞同了回答"
+          }
+        ]
+      };
+    }
+  };
+
+  const response = await new FallbackSearchProvider([
+    primary,
+    secondary
+  ]).search('"某用户" 知乎 赞同最多 回答', { limit: 5 });
+
+  assert.equal(response.provider, "serper");
+  assert.equal(response.results.length, 2);
+  assert.equal(secondaryCalls, 1);
+  assert.equal(receivedQuery, '"某用户" 知乎 赞同 回答');
+  assert.equal(response.results[0]?.url, "https://www.zhihu.com/question/1");
+  assert.equal(response.crossCheck, undefined);
+});
+
 test("fallback search provider switches providers when quoted and platform constraints are missing", async () => {
   let secondaryCalls = 0;
   let receivedLimit = 0;
