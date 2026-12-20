@@ -36,6 +36,7 @@ interface ApiToolCall {
 
 interface ApiMessage {
   content?: string | null;
+  reasoning_content?: string | null;
   tool_calls?: ApiToolCall[];
 }
 
@@ -334,8 +335,10 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       }
 
       const usage = parseUsage(data.usage);
+      const reasoningContent = message.reasoning_content?.trim();
       return {
         content,
+        ...(reasoningContent ? { reasoningContent } : {}),
         toolCalls,
         ...(usage ? { usage } : {})
       };

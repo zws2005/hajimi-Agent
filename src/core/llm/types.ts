@@ -41,6 +41,7 @@ export interface TurnTokenUsage extends TokenUsage {
 
 export interface LlmResponse {
   content: string;
+  reasoningContent?: string;
   toolCalls: readonly ToolCall[];
   usage?: TokenUsage;
 }

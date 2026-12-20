@@ -79,6 +79,147 @@ test("image_read downloads image, sends vision request, and returns analysis", a
   }
 });
 
+test("image_read retries transient image download failures", async () => {
+  const originalFetch = globalThis.fetch;
+  let imageAttempts = 0;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === "https://cdn.example.com/flaky.png") {
+      imageAttempts += 1;
+      if (imageAttempts === 1) throw new TypeError("fetch failed");
+      return new Response(PNG_BYTES, {
+        status: 200,
+        headers: { "content-type": "image/png" }
+      });
+    }
+    if (url === "https://api.example.com/v1/chat/completions") {
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "retry success" } }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const reader = new ImageReader({
+      apiKey: "vision-test",
+      baseUrl: "https://api.example.com/v1",
+      model: "vision-test-model"
+    });
+    const result = await reader.read({ url: "https://cdn.example.com/flaky.png" });
+    assert.equal(imageAttempts, 2);
+    assert.equal(result.analysis, "retry success");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("image_read condenses reasoning-only vision replies into a final answer", async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === "https://cdn.example.com/chart.png") {
+      return new Response(PNG_BYTES, {
+        status: 200,
+        headers: { "content-type": "image/png" }
+      });
+    }
+    if (url === "https://api.example.com/v1/chat/completions") {
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "",
+                  reasoning_content: "橙线在 epoch 2 和 6 高于蓝线，x=1 两线重合。"
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "第 2、6 个 epoch。" } }]
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const reader = new ImageReader({
+      apiKey: "vision-test",
+      baseUrl: "https://api.example.com/v1",
+      model: "vision-test-model"
+    });
+    const result = await reader.read({
+      url: "https://cdn.example.com/chart.png",
+      question: "哪些 epoch 橙线高于蓝线？"
+    });
+    assert.equal(modelCalls, 2);
+    assert.equal(result.analysis, "第 2、6 个 epoch。");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("image_read falls back to reasoning content when finalization fails", async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url === "https://cdn.example.com/chart.png") {
+      return new Response(PNG_BYTES, {
+        status: 200,
+        headers: { "content-type": "image/png" }
+      });
+    }
+    if (url === "https://api.example.com/v1/chat/completions") {
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "",
+                  reasoning_content: "橙线在 epoch 2 和 6 高于蓝线。"
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response("error", { status: 400 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const reader = new ImageReader({
+      apiKey: "vision-test",
+      baseUrl: "https://api.example.com/v1",
+      model: "vision-test-model"
+    });
+    const result = await reader.read({
+      url: "https://cdn.example.com/chart.png",
+      question: "哪些 epoch 橙线高于蓝线？"
+    });
+    assert.equal(modelCalls, 2);
+    assert.match(result.analysis, /epoch 2 和 6/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("image_read retries without referer when image host rejects referer", async () => {
   const originalFetch = globalThis.fetch;
   let imageAttempts = 0;

@@ -69,6 +69,31 @@ test("retries a transient 502 and returns the next response", async () => {
   }
 });
 
+test("preserves reasoning content from compatible responses", async () => {
+  const server = await startServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: "",
+              reasoning_content: "先比对两条曲线，再给出结论。"
+            }
+          }
+        ]
+      })
+    );
+  });
+  try {
+    const response = await provider(server.baseUrl).complete(request);
+    assert.equal(response.content, "");
+    assert.equal(response.reasoningContent, "先比对两条曲线，再给出结论。");
+  } finally {
+    await server.close();
+  }
+});
+
 test("does not retry a non-retryable 400", async () => {
   let calls = 0;
   const server = await startServer((_req, res) => {

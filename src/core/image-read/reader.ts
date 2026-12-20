@@ -3,7 +3,7 @@ import { OpenAiCompatibleProvider } from "../llm";
 const DEFAULT_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 8_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-const DEFAULT_MAX_TOKENS = 1_600;
+const DEFAULT_MAX_TOKENS = 2_048;
 const MAX_QUESTION_CHARS = 2_000;
 
 const SUPPORTED_IMAGE_TYPES = new Set([
@@ -54,6 +54,37 @@ interface PreparedImage {
 
 function abortReason(signal: AbortSignal, fallback: string): Error {
   return signal.reason instanceof Error ? signal.reason : new Error(fallback);
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortReason(signal, "image read cancelled"));
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortReason(signal!, "image read cancelled"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isRetryableDownloadError(error: unknown): boolean {
+  const status = (error as { status?: number } | undefined)?.status;
+  if (status !== undefined) {
+    return status === 408 || status === 429 || status >= 500;
+  }
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return false;
+  }
+  const cause = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined;
+  const message = `${error instanceof Error ? error.message : String(error)} ${String(cause ?? "")}`;
+  return /fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up/i.test(message);
 }
 
 function normalizeContentType(value: string): string {
@@ -125,7 +156,9 @@ async function downloadImage(
     500,
     Math.trunc(config.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS)
   );
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const maxAttempts = 3;
+  let includeReferer = Boolean(referer);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     if (signal?.aborted) throw abortReason(signal, "image read cancelled");
     const controller = new AbortController();
     const onAbort = (): void => controller.abort(abortReason(signal!, "image read cancelled"));
@@ -133,9 +166,10 @@ async function downloadImage(
     const timeoutError = new Error(
       `图片下载超时（${Math.round(timeoutMs / 100) / 10} 秒）`
     );
+    timeoutError.name = "TimeoutError";
     const timer = setTimeout(() => controller.abort(timeoutError), timeoutMs);
     const headers: Record<string, string> = { ...IMAGE_HEADERS };
-    if (referer && attempt === 0) headers.Referer = referer;
+    if (includeReferer) headers.Referer = referer;
     try {
       const response = await fetch(url, {
         headers,
@@ -180,7 +214,14 @@ async function downloadImage(
           : error;
       }
       const status = (error as { status?: number } | undefined)?.status;
-      if (attempt === 0 && referer && status === 403) continue;
+      if (status === 403 && includeReferer) {
+        includeReferer = false;
+        continue;
+      }
+      if (attempt < maxAttempts && isRetryableDownloadError(error)) {
+        await delay(200 * attempt, signal);
+        continue;
+      }
       throw error;
     } finally {
       clearTimeout(timer);
@@ -279,8 +320,8 @@ export class ImageReader {
       request.signal
     );
     const prompt = question
-      ? `请仔细查看这张图片，并回答下面的问题：\n${question}\n\n要求：只依据图片中实际可见的文字、数字、表格或图形作答；逐项核对，不要猜测或补全图中没有的信息。`
-      : "请仔细查看这张图片，准确转录其中清晰可见的文字、数字和符号，并概括表格、图表、数据或关键视觉信息。只依据图片内容回答，不要猜测。";
+      ? `请仔细查看这张图片，并回答下面的问题：\n${question}\n\n要求：先给出简洁明确的结论，再列必要依据；只依据图片中实际可见的文字、数字、表格或图形作答，逐项核对，不要猜测或补全图中没有的信息。`
+      : "请仔细查看这张图片，准确转录其中清晰可见的文字、数字和符号，并概括表格、图表、数据或关键视觉信息。先给出简洁结论，只依据图片内容回答，不要猜测。";
     const response = await this.provider.complete({
       messages: [
         {
@@ -293,7 +334,35 @@ export class ImageReader {
       tools: [],
       signal: request.signal ?? new AbortController().signal
     });
-    const analysis = response.content.trim();
+    let analysis =
+      response.content.trim() || response.reasoningContent?.trim() || "";
+    if (!response.content.trim() && response.reasoningContent?.trim()) {
+      try {
+        const finalized = await this.provider.complete({
+          messages: [
+            {
+              role: "system",
+              content:
+                "你是严谨的图片 OCR 与视觉理解助手，只输出简洁明确的最终结论。"
+            },
+            {
+              role: "user",
+              content:
+                `原问题：${question || "请准确转录图中清晰可见的文字、数字和符号，并概括表格、图表、数据或关键视觉信息。"}\n\n` +
+                `已有视觉分析记录：\n${response.reasoningContent.trim()}\n\n` +
+                "请只依据以上记录，直接给出简洁、明确的最终结论，不要复述分析过程。如果记录已给出所需数据点的相对高低或明确判断，请直接据此作答，不要仅因图中无轴标题、读数近似或记录中有少量犹豫而拒绝；只有记录完全没有所需信息时才说明缺少什么。"
+            }
+          ],
+          tools: [],
+          signal: request.signal ?? new AbortController().signal
+        });
+        const finalizedText =
+          finalized.content.trim() || finalized.reasoningContent?.trim() || "";
+        if (finalizedText) analysis = finalizedText;
+      } catch (error) {
+        if (request.signal?.aborted) throw error;
+      }
+    }
     if (!analysis) throw new Error("视觉模型没有返回内容");
     return {
       url,
