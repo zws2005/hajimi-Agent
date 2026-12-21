@@ -205,11 +205,6 @@ function resultText(result: {
     .toLowerCase();
 }
 
-function matchesHostGroupByUrl(url: string, group: readonly string[]): boolean {
-  const host = resultHost(url);
-  return group.some((expected) => hostMatches(host, expected));
-}
-
 function evaluateCoverage(
   constraints: QueryConstraints,
   response: SearchResponse,
@@ -228,7 +223,10 @@ function evaluateCoverage(
   const matchesHostGroup = (
     result: SearchResponse["results"][number],
     group: readonly string[]
-  ): boolean => matchesHostGroupByUrl(result.url, group);
+  ): boolean => {
+    const host = resultHost(result.url);
+    return group.some((expected) => hostMatches(host, expected));
+  };
   const matchesQuotedTerms = (
     result: SearchResponse["results"][number]
   ): boolean => {
@@ -269,34 +267,6 @@ function areAllResultsRestricted(response: SearchResponse): boolean {
   return (
     response.results.length > 0 &&
     response.results.every((result) => isRestrictedResult(result))
-  );
-}
-
-function arePlatformResultsRestricted(
-  constraints: QueryConstraints,
-  response: SearchResponse
-): boolean {
-  if (constraints.platformHosts.length === 0 || response.results.length === 0) {
-    return false;
-  }
-  const platformResults = response.results.filter((result) =>
-    constraints.platformHosts.some((group) =>
-      matchesHostGroupByUrl(result.url, group)
-    )
-  );
-  return (
-    platformResults.length > 0 &&
-    platformResults.every((result) => isRestrictedResult(result))
-  );
-}
-
-function isLoginLimited(
-  constraints: QueryConstraints,
-  response: SearchResponse
-): boolean {
-  return (
-    areAllResultsRestricted(response) ||
-    arePlatformResultsRestricted(constraints, response)
   );
 }
 
@@ -385,13 +355,12 @@ export class FallbackSearchProvider implements SearchProvider {
         let response = await provider.search(providerQuery, options);
         if (
           providerQuery !== query &&
-          (response.results.length === 0 ||
-            isLoginLimited(constraints, response))
+          (response.results.length === 0 || areAllResultsRestricted(response))
         ) {
           const originalResponse = await provider.search(query, options);
           if (
             originalResponse.results.length > 0 &&
-            (!isLoginLimited(constraints, originalResponse) ||
+            (!areAllResultsRestricted(originalResponse) ||
               response.results.length === 0)
           ) {
             response = originalResponse;
@@ -409,21 +378,14 @@ export class FallbackSearchProvider implements SearchProvider {
               bestEffortIndex = index;
               bestEffortScore = coverage.score;
             }
-            if (!isLast) {
-              if (isLoginLimited(constraints, response)) {
-                pendingSimplifiedQuery =
-                  buildSimplifiedQuery(query, constraints) ??
-                  pendingSimplifiedQuery;
-              }
-              continue;
-            }
+            if (!isLast) continue;
             if (bestEffort && bestEffort !== response) {
               return await finalize(bestEffort, bestEffortIndex);
             }
             return await finalize(response, index);
           }
           if (
-            isLoginLimited(constraints, response) &&
+            areAllResultsRestricted(response) &&
             options.crossCheck !== true
           ) {
             restrictedBest ??= { response, index };
