@@ -234,7 +234,7 @@ Web Search：
 | `bing` | `WEB_SEARCH_PROVIDER=bing` | 默认，无需 Key |
 | `duckduckgo` | `WEB_SEARCH_PROVIDER=duckduckgo` | 无需 Key |
 | `tavily` | `WEB_SEARCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Search API |
-| `deepseek` | `WEB_SEARCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Search API |
+| `deepseek` | `WEB_SEARCH_PROVIDER=deepseek` + `DEEPSEEK_SEARCH_API_KEY`（或 `DEEPSEEK_TOOLS_API_KEY` / `DEEPSEEK_API_KEY`） | DeepSeek Tools Search API |
 | `firecrawl` | `WEB_SEARCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Search API，中文搜索效果好 |
 | `serper` | `WEB_SEARCH_PROVIDER=serper` + `SERPER_API_KEY` | Serper Google Search API |
 | `so` | `WEB_SEARCH_PROVIDER=so` | 360 搜索 HTML 兜底（也接受别名 `360`），无需 Key，建议放降级链末尾 |
@@ -245,7 +245,7 @@ Web Fetch：
 | --- | --- | --- |
 | `http` | `WEB_FETCH_PROVIDER=http` | 默认，复用项目 fetchPage |
 | `tavily` | `WEB_FETCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Extract API |
-| `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Fetch API |
+| `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_FETCH_API_KEY`（或 `DEEPSEEK_TOOLS_API_KEY` / `DEEPSEEK_API_KEY`） | DeepSeek Tools Fetch API |
 | `firecrawl` | `WEB_FETCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Scrape API，返回 Markdown |
 | `serper` | `WEB_FETCH_PROVIDER=serper` + `SERPER_API_KEY` | Serper Scrape API，返回正文、Markdown 和页面元数据 |
 | `browser` | `WEB_FETCH_PROVIDER=browser` | 本地 Chromium 无头渲染动态页/反爬页，复用站点登录 Cookie/Storage State，无需 Key |
@@ -269,8 +269,11 @@ export TAVILY_API_KEY="tvly-..."
 export WEB_SEARCH_PROVIDER=tavily
 export WEB_FETCH_PROVIDER=tavily
 
-# DeepSeek Search + Fetch
-export DEEPSEEK_API_KEY="..."
+# DeepSeek Search + Fetch（可与模型使用不同的 Key/端点）
+export DEEPSEEK_SEARCH_API_KEY="..."
+export DEEPSEEK_FETCH_API_KEY="..." # 或共用一个 DEEPSEEK_TOOLS_API_KEY
+export DEEPSEEK_SEARCH_ENDPOINT="https://api.deepseek.com/v1/tools/search"
+export DEEPSEEK_FETCH_ENDPOINT="https://api.deepseek.com/v1/tools/fetch"
 export WEB_SEARCH_PROVIDER=deepseek
 export WEB_FETCH_PROVIDER=deepseek
 

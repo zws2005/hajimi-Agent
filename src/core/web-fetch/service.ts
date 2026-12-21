@@ -26,9 +26,17 @@ function createSingleWebFetchProvider(
     );
   }
   if (name === "deepseek") {
-    if (!env.DEEPSEEK_API_KEY) throw new Error("缺少 DEEPSEEK_API_KEY");
+    const apiKey =
+      env.DEEPSEEK_FETCH_API_KEY?.trim() ||
+      env.DEEPSEEK_TOOLS_API_KEY?.trim() ||
+      env.DEEPSEEK_API_KEY?.trim();
+    if (!apiKey) {
+      throw new Error(
+        "缺少 DEEPSEEK_FETCH_API_KEY、DEEPSEEK_TOOLS_API_KEY 或 DEEPSEEK_API_KEY"
+      );
+    }
     return new DeepSeekWebFetchProvider(
-      env.DEEPSEEK_API_KEY,
+      apiKey,
       env.DEEPSEEK_FETCH_ENDPOINT
     );
   }

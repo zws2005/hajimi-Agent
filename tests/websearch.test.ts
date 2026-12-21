@@ -342,6 +342,20 @@ test("search provider selection requires an explicit paid provider", () => {
   );
   assert.equal(
     createSearchProvider({
+      WEB_SEARCH_PROVIDER: "deepseek",
+      DEEPSEEK_SEARCH_API_KEY: "search-test"
+    }).name,
+    "deepseek"
+  );
+  assert.equal(
+    createSearchProvider({
+      WEB_SEARCH_PROVIDER: "deepseek",
+      DEEPSEEK_TOOLS_API_KEY: "tools-test"
+    }).name,
+    "deepseek"
+  );
+  assert.equal(
+    createSearchProvider({
       WEB_SEARCH_PROVIDER: "firecrawl",
       FIRECRAWL_API_KEY: "fc-test"
     }).name,

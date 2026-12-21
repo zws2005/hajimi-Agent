@@ -20,7 +20,7 @@ Provider：
 | `http` | `WEB_FETCH_PROVIDER=http` | 默认，复用 `fetchPage` |
 | `browser` | `WEB_FETCH_PROVIDER=browser` | 使用本地 Chromium 渲染 JS 动态页面，并自动复用 `data/auth` 或站点 Cookie/Storage State |
 | `tavily` | `WEB_FETCH_PROVIDER=tavily` + `TAVILY_API_KEY` | Tavily Extract |
-| `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_API_KEY` | DeepSeek Tools Fetch |
+| `deepseek` | `WEB_FETCH_PROVIDER=deepseek` + `DEEPSEEK_FETCH_API_KEY`（或 `DEEPSEEK_TOOLS_API_KEY` / `DEEPSEEK_API_KEY`） | DeepSeek Tools Fetch |
 | `firecrawl` | `WEB_FETCH_PROVIDER=firecrawl` + `FIRECRAWL_API_KEY` | Firecrawl Scrape |
 | `serper` | `WEB_FETCH_PROVIDER=serper` + `SERPER_API_KEY` | Serper Scrape，返回正文、Markdown、图片和链接 |
 
@@ -29,6 +29,8 @@ Provider：
 
 ```text
 TAVILY_EXTRACT_ENDPOINT=https://api.tavily.com/extract
+DEEPSEEK_FETCH_API_KEY=
+DEEPSEEK_TOOLS_API_KEY=
 DEEPSEEK_FETCH_ENDPOINT=https://api.deepseek.com/v1/tools/fetch
 FIRECRAWL_FETCH_ENDPOINT=https://api.firecrawl.dev/v2/scrape
 SERPER_FETCH_ENDPOINT=https://scrape.serper.dev

@@ -118,6 +118,24 @@ test("web-fetch supports provider selection and custom providers", async () => {
   );
   assert.equal(
     createWebFetchProvider({
+      WEB_FETCH_PROVIDER: "deepseek",
+      DEEPSEEK_FETCH_API_KEY: "fetch-test"
+    }).name,
+    "deepseek"
+  );
+  assert.equal(
+    createWebFetchProvider({
+      WEB_FETCH_PROVIDER: "deepseek",
+      DEEPSEEK_TOOLS_API_KEY: "tools-test"
+    }).name,
+    "deepseek"
+  );
+  assert.throws(
+    () => createWebFetchProvider({ WEB_FETCH_PROVIDER: "deepseek" }),
+    /DEEPSEEK_(?:FETCH|TOOLS|API)_API_KEY|DEEPSEEK_API_KEY/
+  );
+  assert.equal(
+    createWebFetchProvider({
       WEB_FETCH_PROVIDER: "firecrawl",
       FIRECRAWL_API_KEY: "fc-test"
     }).name,
