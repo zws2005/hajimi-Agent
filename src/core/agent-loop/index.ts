@@ -406,15 +406,20 @@ export class AgentLoop {
       totalExpired();
     const stepAbort = new AbortController();
     const summaryAbort = new AbortController();
+    const toolAbort = new AbortController();
     const abortStep = (reason: unknown): void => {
       if (!stepAbort.signal.aborted) stepAbort.abort(reason);
     };
     const abortSummary = (reason: unknown): void => {
       if (!summaryAbort.signal.aborted) summaryAbort.abort(reason);
     };
+    const abortTools = (reason: unknown): void => {
+      if (!toolAbort.signal.aborted) toolAbort.abort(reason);
+    };
     const abortAll = (reason: unknown): void => {
       abortStep(reason);
       abortSummary(reason);
+      abortTools(reason);
     };
     const abortFromSignal = (): void => {
       abortAll(signal.reason ?? new Error("agent run cancelled"));
@@ -424,10 +429,10 @@ export class AgentLoop {
     let toolDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
     if (toolDeadline !== undefined) {
       toolDeadlineTimer = setTimeout(() => {
-        if (stepAbort.signal.aborted) return;
+        if (toolAbort.signal.aborted) return;
         const error = new Error("本次任务时间预算已用尽");
         error.name = "TimeoutError";
-        abortStep(error);
+        abortTools(error);
       }, Math.max(0, toolDeadline - Date.now()));
     }
     let totalDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -583,7 +588,7 @@ export class AgentLoop {
             this.executeCall(
               call,
               session,
-              stepAbort.signal,
+              toolAbort.signal,
               plugins,
               turnId,
               step,
@@ -606,7 +611,7 @@ export class AgentLoop {
         }
         toolCallsUsed += response.toolCalls.length;
         if (signal.aborted) throw new Error("agent run cancelled");
-        if (stepAbort.signal.aborted) {
+        if (toolAbort.signal.aborted || stepAbort.signal.aborted) {
           stopReason = totalExpired()
             ? "已达到本次任务总时限"
             : "已达到本次任务的时间预算";

@@ -404,7 +404,7 @@ test("agent loop aborts in-flight tools when the time budget expires", async () 
   }
 });
 
-test("agent loop aborts in-flight model calls when the time budget expires", async () => {
+test("agent loop lets in-flight model calls finish after the tool budget expires", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-model-budget-test-"));
   try {
     let calls = 0;
@@ -422,17 +422,21 @@ test("agent loop aborts in-flight model calls when the time budget expires", asy
         if (request.tools.length === 0) {
           return { content: "最终总结", toolCalls: [] };
         }
-        return new Promise((_resolve, reject) => {
-          const fail = (): void => {
-            modelAborted = true;
-            reject(
-              request.signal.reason instanceof Error
-                ? request.signal.reason
-                : new Error("aborted")
-            );
+        return new Promise((resolve) => {
+          const finish = (): void => {
+            if (request.signal.aborted) modelAborted = true;
+            resolve({
+              content: "",
+              toolCalls: [{ id: "call-2", name: "echo", arguments: { text: "late" } }]
+            });
           };
-          if (request.signal.aborted) fail();
-          else request.signal.addEventListener("abort", fail, { once: true });
+          if (request.signal.aborted) finish();
+          else {
+            request.signal.addEventListener("abort", () => {
+              modelAborted = true;
+            }, { once: true });
+            setTimeout(finish, 120);
+          }
         });
       }
     };
@@ -456,10 +460,20 @@ test("agent loop aborts in-flight model calls when the time budget expires", asy
     }).run("use echo");
     const elapsed = Date.now() - startedAt;
 
-    assert.equal(modelAborted, true);
+    assert.equal(modelAborted, false);
     assert.equal(calls, 3);
     assert.equal(result.output, "最终总结");
-    assert.ok(elapsed < 1_000, `expected early termination, took ${elapsed} ms`);
+    assert.ok(elapsed >= 100, `expected the in-flight model call to finish, took ${elapsed} ms`);
+    const toolResults = result.session.records.filter(
+      (record) => record.type === "tool/result"
+    );
+    assert.equal(toolResults.length, 2);
+    assert.equal(
+      toolResults.filter(
+        (record) => record.type === "tool/result" && record.result.isError
+      ).length,
+      1
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -507,7 +521,7 @@ test("agent loop bounds the final summary by the total time budget", async () =>
     const result = await new AgentLoop({
       provider,
       tools,
-      maxSteps: 4,
+      maxSteps: 1,
       maxRunMs: 50,
       maxTotalMs: 150,
       sessionDirectory: directory
@@ -515,7 +529,7 @@ test("agent loop bounds the final summary by the total time budget", async () =>
     const elapsed = Date.now() - startedAt;
 
     assert.equal(summaryAborted, true);
-    assert.equal(calls, 3);
+    assert.equal(calls, 2);
     assert.match(result.output, /facts/);
     assert.ok(elapsed < 1_000, `expected early termination, took ${elapsed} ms`);
   } finally {

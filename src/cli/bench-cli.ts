@@ -29,14 +29,14 @@ const BENCH_SEARCH_RESULT_CHARS = 6_000;
 const BENCH_FETCH_MAX_CHARS = 8_000;
 const BENCH_FETCH_RESULT_CHARS = 10_000;
 const BENCH_CONTEXT_MAX_CHARS = 60_000;
-const BENCH_MAX_RUN_MS = 140_000;
-const BENCH_SUMMARY_RESERVE_MS = 25_000;
-const BENCH_IMAGE_MAX_RUN_MS = 30_000;
-const BENCH_IMAGE_ATTEMPT_TIMEOUT_MS = 45_000;
-const BENCH_TEXT_ATTEMPT_TIMEOUT_MS = 30_000;
-const BENCH_FALLBACK_ATTEMPT_TIMEOUT_MS = 30_000;
-const BENCH_HARD_TIMEOUT_MS = 165_000;
-const BENCH_FINALIZE_MARGIN_MS = 10_000;
+const BENCH_MAX_RUN_MS = 110_000;
+const BENCH_SUMMARY_RESERVE_MS = 56_000;
+const BENCH_IMAGE_MAX_RUN_MS = 45_000;
+const BENCH_IMAGE_ATTEMPT_TIMEOUT_MS = 90_000;
+const BENCH_TEXT_ATTEMPT_TIMEOUT_MS = 90_000;
+const BENCH_FALLBACK_ATTEMPT_TIMEOUT_MS = 45_000;
+const BENCH_HARD_TIMEOUT_MS = 172_000;
+const BENCH_FINALIZE_MARGIN_MS = 6_000;
 
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT_MS = 6_000;
@@ -475,8 +475,8 @@ async function main(): Promise<void> {
       maxTotalMs: totalBudgetMs,
       maxContextChars: BENCH_CONTEXT_MAX_CHARS,
       disableTools: false,
-      maxAttempts: imageTask ? 2 : 5,
-      maxTimeoutAttempts: 2,
+      maxAttempts: imageTask ? 3 : 5,
+      maxTimeoutAttempts: 1,
       attemptTimeoutMs: imageTask
         ? BENCH_IMAGE_ATTEMPT_TIMEOUT_MS
         : BENCH_TEXT_ATTEMPT_TIMEOUT_MS,
@@ -510,6 +510,7 @@ async function main(): Promise<void> {
           maxContextChars: BENCH_CONTEXT_MAX_CHARS,
           disableTools: true,
           maxAttempts: 1,
+          maxTimeoutAttempts: 1,
           attemptTimeoutMs: BENCH_FALLBACK_ATTEMPT_TIMEOUT_MS,
           signal: hardController.signal
         });
