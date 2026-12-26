@@ -169,7 +169,12 @@ function compactMessages(
 function hasToolEvidence(messages: readonly ChatMessage[], turnStart: number): boolean {
   return messages
     .slice(turnStart)
-    .some((message) => message.role === "tool" && message.content.trim().length > 0);
+    .some(
+      (message) =>
+        message.role === "tool" &&
+        !message.toolError &&
+        message.content.trim().length > 0
+    );
 }
 
 /**
@@ -185,7 +190,12 @@ function buildFocusedSummaryMessages(
 ): ChatMessage[] | undefined {
   const toolMessages = messages
     .slice(turnStart)
-    .filter((message) => message.role === "tool" && message.content.trim());
+    .filter(
+      (message) =>
+        message.role === "tool" &&
+        !message.toolError &&
+        message.content.trim()
+    );
   if (toolMessages.length === 0) return undefined;
 
   const taskMessage = messages[turnStart - 1];
@@ -274,7 +284,10 @@ function buildFallbackOutput(
     );
   if (assistant) return assistant.content.trim();
   const toolMessages = current.filter(
-    (message) => message.role === "tool" && message.content.trim()
+    (message) =>
+      message.role === "tool" &&
+      !message.toolError &&
+      message.content.trim()
   );
   if (toolMessages.length > 0) {
     return toolMessages
@@ -489,6 +502,23 @@ export class AgentLoop {
           break;
         }
         accumulateUsage(response);
+        if (this.disableTools && response.toolCalls.length > 0) {
+          if (!response.content.trim()) {
+            if (step < this.maxSteps) {
+              const reminder: ChatMessage = {
+                role: "user",
+                content:
+                  "当前没有可用工具，不能调用任何工具；请直接根据题目和已有信息给出最终答案，不要输出工具调用标记。"
+              };
+              messages.push(reminder);
+              session.append({ type: "user/message", message: reminder });
+              continue;
+            }
+            stopReason = "当前未启用工具";
+            break;
+          }
+          response = { ...response, toolCalls: [] };
+        }
         const assistant: ChatMessage = {
           role: "assistant",
           content: response.content,
@@ -569,7 +599,8 @@ export class AgentLoop {
             role: "tool",
             content: result.content,
             toolCallId: call.id,
-            name: call.name
+            name: call.name,
+            ...(result.isError ? { toolError: true } : {})
           });
           await plugins.emit("after-tool", { call, result, turnId, step });
         }
@@ -705,7 +736,8 @@ export class AgentLoop {
         role: "tool",
         content: result.content,
         toolCallId: call.id,
-        name: call.name
+        name: call.name,
+        toolError: true
       });
     }
   }

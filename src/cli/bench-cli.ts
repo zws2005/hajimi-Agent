@@ -32,6 +32,9 @@ const BENCH_CONTEXT_MAX_CHARS = 60_000;
 const BENCH_MAX_RUN_MS = 140_000;
 const BENCH_SUMMARY_RESERVE_MS = 25_000;
 const BENCH_IMAGE_MAX_RUN_MS = 30_000;
+const BENCH_IMAGE_ATTEMPT_TIMEOUT_MS = 45_000;
+const BENCH_TEXT_ATTEMPT_TIMEOUT_MS = 30_000;
+const BENCH_FALLBACK_ATTEMPT_TIMEOUT_MS = 30_000;
 const BENCH_HARD_TIMEOUT_MS = 165_000;
 const BENCH_FINALIZE_MARGIN_MS = 10_000;
 
@@ -39,7 +42,7 @@ const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT_MS = 6_000;
 
 const IMAGE_TASK_SUFFIX = `本题包含图片附件，图片内容已随用户消息提供。请先查看图片，再结合题目文字作答；图片足以回答时直接给出答案，不要声称无法读取图片。若题目要求查找页面、核对时效信息或图片内容不足以回答，可以正常调用 web_search/web_fetch 检索核实。`;
-const TEXT_ONLY_IMAGE_SUFFIX = `本题包含图片附件，但当前模型无法接收图片内容。请根据题目中的文字信息给出最可能的答案；如果文字信息不足，简要说明缺少哪些信息。`;
+const TEXT_ONLY_IMAGE_SUFFIX = `本题包含图片附件，但本次文本降级运行不提供图片，且所有工具已被禁用。请忽略前文中必须调用工具或检索的要求，严禁调用任何工具，也不要输出 DSML、function call 等工具调用标记；请直接根据题目中的文字信息给出最可能的答案；如果文字信息不足，简要说明缺少哪些信息。`;
 
 class BenchToolRegistry extends ToolRegistry {
   constructor(cwd: string) {
@@ -371,7 +374,7 @@ function fallbackAnswerFromEvents(events: readonly SessionRecord[]): string {
   const excerpts: string[] = [];
   for (let index = events.length - 1; index >= 0 && excerpts.length < 2; index -= 1) {
     const event = events[index]!;
-    if (event.type === "tool/result" && event.result.content.trim()) {
+    if (event.type === "tool/result" && !event.result.isError && event.result.content.trim()) {
       excerpts.unshift(fallbackExcerpt(event.result.content, 700));
     }
   }
@@ -474,7 +477,9 @@ async function main(): Promise<void> {
       disableTools: false,
       maxAttempts: imageTask ? 2 : 5,
       maxTimeoutAttempts: 2,
-      attemptTimeoutMs: imageTask ? 20_000 : 30_000,
+      attemptTimeoutMs: imageTask
+        ? BENCH_IMAGE_ATTEMPT_TIMEOUT_MS
+        : BENCH_TEXT_ATTEMPT_TIMEOUT_MS,
       signal: hardController.signal
     });
     if (attempt.result) {
@@ -497,7 +502,7 @@ async function main(): Promise<void> {
           systemPrompt,
           images: [],
           plugins: [],
-          maxSteps: 1,
+          maxSteps: 2,
           minToolCalls: 0,
           maxToolCalls: 0,
           maxRunMs: BENCH_IMAGE_MAX_RUN_MS,
@@ -505,7 +510,7 @@ async function main(): Promise<void> {
           maxContextChars: BENCH_CONTEXT_MAX_CHARS,
           disableTools: true,
           maxAttempts: 1,
-          attemptTimeoutMs: 15_000,
+          attemptTimeoutMs: BENCH_FALLBACK_ATTEMPT_TIMEOUT_MS,
           signal: hardController.signal
         });
         if (fallback.result) {
@@ -523,6 +528,7 @@ async function main(): Promise<void> {
                 event.message.content.trim().length > 0 &&
                 !event.message.toolCalls?.length) ||
               (event.type === "tool/result" &&
+                !event.result.isError &&
                 event.result.content.trim().length > 0)
           );
           const fallbackEvents = usableFallback

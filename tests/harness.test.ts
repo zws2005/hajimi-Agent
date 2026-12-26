@@ -559,6 +559,117 @@ test("agent loop can run without exposing tools", async () => {
   }
 });
 
+test("agent loop ignores tool calls and retries when tools are disabled", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-disabled-tool-call-test-"));
+  const requests: LlmRequest[] = [];
+  try {
+    const provider: LlmProvider = {
+      name: "disabled-tools",
+      async complete(request) {
+        requests.push(request);
+        if (requests.length === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "call-1",
+                name: "web_search",
+                arguments: { query: "ignored" }
+              }
+            ]
+          };
+        }
+        assert.equal(request.tools.length, 0);
+        assert.ok(request.messages.every((message) => message.role !== "tool"));
+        assert.ok(
+          request.messages.some(
+            (message) =>
+              message.role === "user" &&
+              message.content.includes("当前没有可用工具")
+          )
+        );
+        return { content: "直接答案", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "web_search",
+      description: "search",
+      parameters: { type: "object", properties: {} },
+      execute() {
+        throw new Error("should not execute");
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 2,
+      disableTools: true,
+      sessionDirectory: directory
+    }).run("直接回答");
+
+    assert.equal(result.output, "直接答案");
+    assert.equal(result.steps, 2);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0]?.tools.length, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop excludes tool errors from fallback excerpts", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-tool-error-fallback-test-"));
+  try {
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "tool-error-fallback",
+      async complete() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              { id: "call-1", name: "ok", arguments: {} },
+              { id: "call-2", name: "bad", arguments: {} }
+            ]
+          };
+        }
+        throw new Error("summary unavailable");
+      }
+    };
+    const tools = new ToolRegistry()
+      .register({
+        name: "ok",
+        description: "ok",
+        parameters: { type: "object", properties: {} },
+        execute() {
+          return { value: "usable-tool-output" };
+        }
+      })
+      .register({
+        name: "bad",
+        description: "bad",
+        parameters: { type: "object", properties: {} },
+        execute() {
+          throw new Error("upstream boom");
+        }
+      });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 2,
+      sessionDirectory: directory
+    }).run("use tools");
+
+    assert.ok(result.output.includes("usable-tool-output"));
+    assert.ok(!result.output.includes("Tool failed"));
+    assert.ok(!result.output.includes("upstream boom"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("agent loop attaches user images to the user message", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-image-test-"));
   const requests: LlmRequest[] = [];

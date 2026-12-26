@@ -13,6 +13,7 @@ export interface ChatMessage {
   images?: readonly string[];
   toolCalls?: ToolCall[];
   toolCallId?: string;
+  toolError?: boolean;
   name?: string;
 }
 
