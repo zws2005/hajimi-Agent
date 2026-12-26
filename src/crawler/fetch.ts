@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+
 export const DEFAULT_HEADERS: Record<string, string> = {
   "User-Agent":
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36 Hajimi-Agent/1.0",
@@ -11,6 +13,8 @@ export interface FetchPageOptions {
   retryBaseMs?: number;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Extract text from PDF responses with pdftotext when available. */
+  allowPdf?: boolean;
 }
 
 export interface FetchPageResult {
@@ -65,6 +69,110 @@ function looksBinary(bytes: Uint8Array): boolean {
     prefix.startsWith("\u0089PNG") ||
     prefix.startsWith("ÿØÿ") ||
     prefix.startsWith("GIF8")
+  );
+}
+
+const PDF_TEXT_TIMEOUT_MS = 20_000;
+const PDF_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024;
+
+function isPdfContentType(contentType: string): boolean {
+  return (
+    contentType.split(";")[0]?.trim().toLowerCase() === "application/pdf"
+  );
+}
+
+function isPdfBytes(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.subarray(0, 1024))
+    .toString("latin1")
+    .trimStart()
+    .startsWith("%PDF-");
+}
+
+function extractPdfText(
+  bytes: Uint8Array,
+  signal?: AbortSignal
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("fetch cancelled"));
+      return;
+    }
+    const child = spawn("pdftotext", ["-", "-"], {
+      stdio: ["pipe", "pipe", "ignore"]
+    });
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const fail = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      child.kill();
+      reject(error);
+    };
+    const onAbort = (): void => fail(new Error("fetch cancelled"));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(
+      () => fail(new Error("pdftotext timed out")),
+      PDF_TEXT_TIMEOUT_MS
+    );
+    child.on("error", (error) => fail(error));
+    child.stdout.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > PDF_OUTPUT_LIMIT_BYTES) {
+        fail(new Error("pdftotext output too large"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (code !== 0) {
+        reject(new Error(`pdftotext exited with code ${code}`));
+        return;
+      }
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(Buffer.from(bytes));
+  });
+}
+
+async function extractPdfPage(
+  bytes: Uint8Array,
+  status: number,
+  finalUrl: string,
+  signal?: AbortSignal
+): Promise<FetchPageResult> {
+  try {
+    const text = await extractPdfText(bytes, signal);
+    if (text.trim()) {
+      return {
+        html: text,
+        status,
+        finalUrl,
+        contentType: "text/plain; charset=utf-8"
+      };
+    }
+  } catch (error) {
+    if (signal?.aborted) throw new Error("fetch cancelled");
+    throw new NonTextResponseError(
+      `目标返回 PDF，但正文提取失败：${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      "application/pdf"
+    );
+  }
+  throw new NonTextResponseError(
+    "目标返回 PDF，但未能提取到可用文本（可能是扫描件或图片版）",
+    "application/pdf"
   );
 }
 
@@ -134,6 +242,22 @@ export async function fetchPage(
       } else {
         const contentType = response.headers.get("content-type") ?? "";
         if (!isTextualContentType(contentType)) {
+          if (
+            options.allowPdf &&
+            (isPdfContentType(contentType) ||
+              !contentType ||
+              /octet-stream|binary/i.test(contentType))
+          ) {
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            if (isPdfContentType(contentType) || isPdfBytes(bytes)) {
+              return await extractPdfPage(
+                bytes,
+                response.status,
+                response.url || url,
+                options.signal
+              );
+            }
+          }
           throw new NonTextResponseError(
             `目标返回 ${contentType || "二进制内容"}，不是可解析的网页文本；请改用 web_fetch 读取正文，或提供 HTML 页面链接`,
             contentType
@@ -141,6 +265,14 @@ export async function fetchPage(
         }
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (looksBinary(bytes)) {
+          if (options.allowPdf && isPdfBytes(bytes)) {
+            return await extractPdfPage(
+              bytes,
+              response.status,
+              response.url || url,
+              options.signal
+            );
+          }
           throw new NonTextResponseError(
             `目标返回二进制内容（${contentType || "未知类型"}），不是可解析的网页文本；请改用 web_fetch 读取正文，或提供 HTML 页面链接`,
             contentType

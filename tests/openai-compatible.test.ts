@@ -164,6 +164,31 @@ test("retries a retryable status up to the total attempt budget", async () => {
   }
 });
 
+test("honors Retry-After on rate-limited responses", async () => {
+  let calls = 0;
+  const server = await startServer((_req, res) => {
+    calls++;
+    if (calls === 1) {
+      res.writeHead(429, { "Retry-After": "0.05" }).end("slow down");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+  });
+  try {
+    const startedAt = Date.now();
+    const response = await provider(server.baseUrl, {
+      maxAttempts: 2,
+      retryDelayMs: 1
+    }).complete(request);
+    assert.equal(response.content, "ok");
+    assert.equal(calls, 2);
+    assert.ok(Date.now() - startedAt >= 40);
+  } finally {
+    await server.close();
+  }
+});
+
 test("gives up after exhausting retryable failures", async () => {
   let calls = 0;
   const server = await startServer((_req, res) => {

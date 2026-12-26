@@ -33,7 +33,8 @@ duckduckgo / tavily / deepseek / firecrawl / serper / bing / so
 对应 Key 时会在使用时报错；`deepseek` 搜索优先读取 `DEEPSEEK_SEARCH_API_KEY`，
 其次 `DEEPSEEK_TOOLS_API_KEY`，最后回退到 `DEEPSEEK_API_KEY`；`serper` 同样必须配置 `SERPER_API_KEY`；
 `firecrawl` 未配置 Key 时以匿名低限速方式调用；`so`（别名 `360`）无需 Key，
-单次请求默认 10 秒超时，适合放在降级链最后兜底。
+单次请求默认 10 秒超时，适合放在降级链最后兜底。`deepseek` 返回的
+`snippet` 与 `summary` 会分别保留，避免相同摘要重复占用工具结果字符上限。
 
 可用环境变量：
 

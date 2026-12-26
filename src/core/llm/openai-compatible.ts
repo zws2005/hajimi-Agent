@@ -166,6 +166,21 @@ function toApiMessage(message: ChatMessage): Record<string, unknown> {
   return { role: message.role, content: message.content };
 }
 
+const MAX_RETRY_AFTER_MS = 30_000;
+
+function parseRetryAfterMs(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, seconds * 1_000));
+  }
+  const timestamp = Date.parse(trimmed);
+  if (Number.isNaN(timestamp)) return undefined;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, timestamp - Date.now()));
+}
+
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status === 500 || status === 502 ||
     status === 503 || status === 504;
@@ -201,7 +216,12 @@ async function requestWithTimeout(
   init: RequestInit,
   parent: AbortSignal,
   timeoutMs: number
-): Promise<{ status: number; ok: boolean; raw: string }> {
+): Promise<{
+  status: number;
+  ok: boolean;
+  raw: string;
+  retryAfterMs?: number;
+}> {
   if (parent.aborted) throw abortReason(parent, "Aborted");
   const controller = new AbortController();
   const onAbort = () => controller.abort(parent.reason);
@@ -214,7 +234,13 @@ async function requestWithTimeout(
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     const raw = await response.text();
-    return { status: response.status, ok: response.ok, raw };
+    const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+    return {
+      status: response.status,
+      ok: response.ok,
+      raw,
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {})
+    };
   } catch (error) {
     if (timedOut) {
       const timeoutError = new Error(`request timed out after ${timeoutMs} ms`);
@@ -252,7 +278,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       Math.trunc(options.maxTimeoutAttempts ?? this.maxAttempts)
     );
     this.attemptTimeoutMs = Math.max(1, Math.trunc(options.attemptTimeoutMs ?? 60_000));
-    this.retryDelayMs = Math.max(0, Math.trunc(options.retryDelayMs ?? 500));
+    this.retryDelayMs = Math.max(0, Math.trunc(options.retryDelayMs ?? 1_000));
     this.onRetry = options.onRetry;
   }
 
@@ -284,7 +310,12 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
       if (request.signal.aborted) throw abortReason(request.signal, "Aborted");
 
-      let outcome: { status: number; ok: boolean; raw: string };
+      let outcome: {
+        status: number;
+        ok: boolean;
+        raw: string;
+        retryAfterMs?: number;
+      };
       try {
         outcome = await requestWithTimeout(url, init, request.signal, this.attemptTimeoutMs);
       } catch (error) {
@@ -308,7 +339,12 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         );
         if (isRetryableStatus(outcome.status) && attempt < this.maxAttempts) {
           this.notifyRetry(attempt + 1, outcome.status, `HTTP ${outcome.status}`);
-          await delay(this.retryDelayMs * attempt, request.signal);
+          const exponentialDelay = this.retryDelayMs * 2 ** (attempt - 1);
+          const waitMs = Math.max(
+            exponentialDelay,
+            outcome.retryAfterMs ?? 0
+          );
+          await delay(waitMs, request.signal);
           continue;
         }
         throw lastError;

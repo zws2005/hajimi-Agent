@@ -101,6 +101,7 @@ test("DeepSeek provider calls the tools search endpoint", async () => {
   ).search("test", { limit: 5, includeContent: true });
   assert.equal(requestBody.count, 5);
   assert.equal(requestBody.need_content, true);
+  assert.equal(response.results[0]?.snippet, "short");
   assert.equal(response.results[0]?.summary, "long summary");
   assert.equal(response.results[0]?.siteName, "Example");
   assert.equal(response.results[0]?.score, 2.2);

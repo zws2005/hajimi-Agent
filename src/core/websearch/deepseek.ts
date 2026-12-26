@@ -62,18 +62,23 @@ export class DeepSeekSearchProvider implements SearchProvider {
     const results: SearchResult[] = (data.results ?? [])
       .filter((item) => item.title && item.url)
       .slice(0, limit)
-      .map((item) => ({
-        title: item.title!,
-        url: item.url!,
-        snippet: item.summary || item.snippet || "",
-        ...(item.summary ? { summary: item.summary } : {}),
-        ...(item.content ? { content: item.content } : {}),
-        ...(item.site_name ? { siteName: item.site_name } : {}),
-        ...(item.date ? { publishedDate: item.date } : {}),
-        ...(typeof item.rerank_score === "number"
-          ? { score: item.rerank_score }
-          : {})
-      }));
+      .map((item) => {
+        const snippet = item.snippet?.trim() ?? "";
+        const summary = item.summary?.trim() ?? "";
+        const primarySnippet = snippet || summary;
+        return {
+          title: item.title!,
+          url: item.url!,
+          snippet: primarySnippet,
+          ...(summary && summary !== primarySnippet ? { summary } : {}),
+          ...(item.content ? { content: item.content } : {}),
+          ...(item.site_name ? { siteName: item.site_name } : {}),
+          ...(item.date ? { publishedDate: item.date } : {}),
+          ...(typeof item.rerank_score === "number"
+            ? { score: item.rerank_score }
+            : {})
+        };
+      });
     return { query, provider: this.name, results };
   }
 }

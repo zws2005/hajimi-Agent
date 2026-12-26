@@ -16,15 +16,16 @@ function boundedMaxChars(value: number | undefined): number {
 /**
  * HTTP Provider backed by the existing fetchPage implementation.
  *
- * It supports HTML, JSON and plain text. Future providers can add browser
- * rendering, caching or proxy behavior without changing WebFetchService.
+ * It supports HTML, JSON, plain text and PDF text extraction. Future providers
+ * can add browser rendering, caching or proxy behavior without changing
+ * WebFetchService.
  */
 export class HttpWebFetchProvider implements WebFetchProvider {
   readonly name = "http";
 
   async fetch(url: string, options: WebFetchOptions = {}): Promise<WebFetchResult> {
     const maxChars = boundedMaxChars(options.maxChars);
-    const fetched = await fetchPage(url, options);
+    const fetched = await fetchPage(url, { ...options, allowPdf: true });
     const contentType = fetched.contentType.toLowerCase();
     const isHtml =
       contentType.includes("text/html") ||

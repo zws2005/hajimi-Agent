@@ -257,6 +257,15 @@ test("agent loop asks for a final summary when it reaches the maximum steps", as
     assert.equal(result.steps, 2);
     assert.equal(requests.length, 3);
     assert.equal(requests[2]?.tools.length, 0);
+    assert.ok(
+      !requests[0]!.messages.some((message) =>
+        (message.content ?? "").includes("进度提示")
+      )
+    );
+    assert.match(
+      requests[1]!.messages[requests[1]!.messages.length - 1]?.content ?? "",
+      /进度提示：这是最后一轮可用工具/
+    );
     const summaryMessages = requests[2]!.messages;
     assert.match(
       summaryMessages[summaryMessages.length - 1]?.content ?? "",

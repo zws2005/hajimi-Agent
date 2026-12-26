@@ -449,8 +449,27 @@ export class AgentLoop {
 
         let response: LlmResponse;
         try {
+          const requestMessages = [
+            ...compactMessages(messages, this.maxContextChars)
+          ];
+          if (step > 1 && !this.disableTools) {
+            const remainingSteps = this.maxSteps - step + 1;
+            const remainingMs =
+              toolDeadline !== undefined ? toolDeadline - Date.now() : undefined;
+            const remainingNote =
+              remainingMs !== undefined
+                ? `，剩余工具时间约 ${Math.max(0, Math.ceil(remainingMs / 1000))} 秒`
+                : "";
+            requestMessages.push({
+              role: "user",
+              content:
+                remainingSteps <= 1
+                  ? `进度提示：这是最后一轮可用工具${remainingNote}；请只检索最关键的缺口，随后直接作答。`
+                  : `进度提示：当前第 ${step}/${this.maxSteps} 轮${remainingNote}；请优先补齐关键事实，避免重复检索。`
+            });
+          }
           response = await this.provider.complete({
-            messages: compactMessages(messages, this.maxContextChars),
+            messages: requestMessages,
             tools: this.disableTools ? [] : this.tools.schemas(),
             signal: stepAbort.signal
           });
@@ -570,7 +589,7 @@ export class AgentLoop {
 
       if (signal.aborted) throw new Error("agent run cancelled");
       const summaryInstructionText =
-        `${stopReason}。请不要再调用工具，直接回答用户最初的问题：先给出明确结论，再简要说明关键依据；如果信息不足，请明确说明缺少什么。只总结与问题相关的结论，使用简洁中性的表述，只保留回答所问属性所需的信息；严禁复制、复述或续写工具返回的网页正文、导航或页脚。`;
+        `${stopReason}。请不要再调用工具，直接回答用户最初的问题：先给出明确结论，再简要说明关键依据；如果信息不足，请明确说明缺少什么。只总结与问题相关的结论，使用简洁中性的表述，只保留回答所问属性所需的信息；严格按题目要求的格式、字段、列名、顺序和单位/口径输出（表格题不得遗漏要求的时间点、对象或列），无法核实的单元格或条目按要求标为“-”或注明未找到，不得用其他来源、趋势、增长率或常识推算、补全或猜测未直接给出的数值；分类、领域、行业或学科名称使用来源中对应且最具体的标准名称，不要改写、泛化或替换为近义大类；严禁复制、复述或续写工具返回的网页正文、导航或页脚。`;
       const summaryInstruction: ChatMessage = {
         role: "user",
         content: summaryInstructionText
