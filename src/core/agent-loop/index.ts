@@ -6,6 +6,7 @@ import { PluginRegistry } from "../plugins/providers/deepseek";
 import type { AgentHookResult, AgentPlugin } from "../plugins/providers/deepseek";
 import { SessionLog } from "../session";
 import type { SessionRecord } from "../session/types";
+import { condenseToolResult } from "./evidence";
 
 export interface AgentLoopOptions {
   provider: LlmProvider;
@@ -446,6 +447,8 @@ export class AgentLoop {
     let stepsUsed = 0;
     let toolCallsUsed = 0;
     let stopReason = "已达到工具调用步数上限";
+    const seenEvidenceUrls = new Set<string>();
+    const seenEvidenceBlocks = new Set<string>();
     try {
       await plugins.setup(this.plugins);
 
@@ -598,7 +601,13 @@ export class AgentLoop {
         );
         for (let index = 0; index < response.toolCalls.length; index += 1) {
           const call = response.toolCalls[index]!;
-          const result = results[index]!;
+          const rawResult = results[index]!;
+          const result = condenseToolResult(rawResult, {
+            task: input,
+            call,
+            seenUrls: seenEvidenceUrls,
+            seenBlocks: seenEvidenceBlocks
+          });
           session.append({ type: "tool/result", result });
           messages.push({
             role: "tool",

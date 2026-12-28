@@ -1,0 +1,521 @@
+import type { ToolExecutionResult } from "../agent";
+import type { ToolCall } from "../llm/types";
+
+const SEARCH_EVIDENCE_MAX_CHARS = 5_000;
+const SEARCH_SNIPPET_MAX_CHARS = 500;
+const SEARCH_CONTENT_MAX_CHARS = 1_000;
+const FETCH_CONTENT_MAX_CHARS = 8_000;
+const MAX_TERMS = 800;
+
+const ASCII_STOPWORDS = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "what", "which",
+  "who", "when", "where", "how", "are", "was", "were", "has", "have",
+  "had", "into", "about", "after", "before", "between", "during", "over",
+  "under", "its", "their", "his", "her", "you", "your", "not", "but",
+  "can", "could", "did", "does", "do", "is", "of", "to", "in", "on",
+  "at", "by", "as", "or", "an", "a", "be", "if", "it", "than", "then",
+  "there", "these", "those", "will", "would", "should", "may", "might",
+  "must", "also", "more", "most", "such", "only", "other", "some", "any",
+  "all", "one", "two", "http", "https", "www", "com", "org", "net",
+  "html", "php", "index", "wiki", "image", "images", "page", "page."
+]);
+
+const CJK_STOP_TERMS = new Set([
+  "什么", "怎么", "如何", "哪个", "哪些", "多少", "是否", "以及", "这个",
+  "那个", "我们", "他们", "可以", "需要", "一个", "题目", "图片", "显示",
+  "其中", "关于", "根据", "给出", "回答", "问题", "下列", "以下", "时候",
+  "有几", "几个", "是哪", "哪里", "发生", "位于", "表示", "用于", "通过",
+  "还是", "或者", "因为", "所以", "但是", "如果", "那么", "进行", "使用",
+  "出现", "可能", "应该", "已经", "没有", "不是", "就是", "这些", "那些",
+  "之后", "之前", "之间", "不同", "相同", "主要", "相关", "内容", "信息",
+  "答案", "结果", "要求", "请按", "请根", "请给", "请查", "提示", "文字",
+  "图中", "请根", "请问", "告诉", "一下", "这里", "那里", "已知", "根据"
+]);
+
+export interface EvidenceContext {
+  task: string;
+  call?: ToolCall;
+  /** Canonical URLs already emitted in this turn. */
+  seenUrls?: Set<string>;
+  /** Normalized content blocks already emitted in this turn. */
+  seenBlocks?: Set<string>;
+}
+
+interface CondensedText {
+  text: string;
+  originalChars: number;
+  excerpted: boolean;
+  deduplicated: number;
+}
+
+interface ScoredBlock {
+  text: string;
+  score: number;
+  index: number;
+}
+
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function normalizeBlockKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[“”"'‘’]/g, "")
+    .trim();
+}
+
+function normalizeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const url = new URL(trimmed);
+    url.hash = "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^(?:utm_.+|gclid|fbclid)$/i.test(key)) url.searchParams.delete(key);
+    }
+    const pathname = url.pathname.replace(/\/+$/, "") || "/";
+    const params = [...url.searchParams.entries()].sort(([a], [b]) =>
+      a.localeCompare(b)
+    );
+    const search = params.length
+      ? `?${params.map(([key, value]) => `${key}=${value}`).join("&")}`
+      : "";
+    return `${url.protocol}//${url.host.toLowerCase()}${pathname}${search}`;
+  } catch {
+    return trimmed.toLowerCase().replace(/\/+$/, "");
+  }
+}
+
+function addTerm(terms: Map<string, number>, term: string, weight: number): void {
+  if (!term || terms.size >= MAX_TERMS) return;
+  const existing = terms.get(term);
+  if (existing === undefined || weight > existing) terms.set(term, weight);
+}
+
+function addTextTerms(text: string, weight: number, terms: Map<string, number>): void {
+  const lower = text.toLowerCase();
+  for (const match of lower.matchAll(/[a-z0-9]+(?:[._-][a-z0-9]+)*/g)) {
+    const term = match[0];
+    if (term.length < 2 || ASCII_STOPWORDS.has(term)) continue;
+    const termWeight = weight * Math.min(3, 0.6 + term.length * 0.15);
+    addTerm(terms, term, termWeight);
+  }
+  for (const match of lower.matchAll(/[\u4e00-\u9fff]+/g)) {
+    const run = match[0];
+    for (let size = 2; size <= 3; size += 1) {
+      for (let index = 0; index + size <= run.length; index += 1) {
+        const term = run.slice(index, index + size);
+        if (CJK_STOP_TERMS.has(term)) continue;
+        addTerm(terms, term, weight * (0.45 + size * 0.45));
+      }
+    }
+  }
+}
+
+function buildTerms(task: string, call?: ToolCall): Map<string, number> {
+  const terms = new Map<string, number>();
+  if (call) {
+    for (const [key, value] of Object.entries(call.arguments)) {
+      if (typeof value !== "string" || value.length > 1_000) continue;
+      const weight = key === "query" || key === "question" || key === "url" ? 1.8 : 0.8;
+      addTextTerms(value, weight, terms);
+    }
+  }
+  addTextTerms(task, 1, terms);
+  return terms;
+}
+
+function scoreText(text: string, terms: ReadonlyMap<string, number>): number {
+  const lower = text.toLowerCase();
+  let score = 0;
+  for (const [term, weight] of terms) {
+    if (lower.includes(term)) score += weight;
+  }
+  return score;
+}
+
+function splitLongChunk(chunk: string, maxChars = 360): string[] {
+  const pieces = chunk
+    .split(/(?<=[。！？!?；;])\s*|(?<=\.)\s+/)
+    .map((piece) => piece.trim())
+    .filter(Boolean);
+  const blocks: string[] = [];
+  for (const piece of pieces) {
+    if (piece.length <= maxChars) {
+      blocks.push(piece);
+      continue;
+    }
+    for (let index = 0; index < piece.length; index += maxChars) {
+      blocks.push(piece.slice(index, index + maxChars).trim());
+    }
+  }
+  return blocks.filter(Boolean);
+}
+
+function splitIntoBlocks(text: string): string[] {
+  const normalized = text.replace(/\r\n?/g, "\n").trim();
+  if (!normalized) return [];
+  const blocks: string[] = [];
+  for (const paragraph of normalized.split(/\n\s*\n+/)) {
+    const trimmed = paragraph.trim();
+    if (!trimmed) continue;
+    const lines = trimmed
+      .split("\n")
+      .map((line) => normalizeWhitespace(line))
+      .filter(Boolean);
+    const chunks =
+      lines.length > 1 && trimmed.length > 350 ? lines : [normalizeWhitespace(trimmed)];
+    for (const chunk of chunks) {
+      if (!chunk) continue;
+      if (chunk.length <= 240) blocks.push(chunk);
+      else blocks.push(...splitLongChunk(chunk, 360));
+    }
+  }
+  return blocks;
+}
+
+function dedupeParagraphs(
+  text: string,
+  seenBlocks?: Set<string>
+): { text: string; deduplicated: number } {
+  const kept: string[] = [];
+  let deduplicated = 0;
+  for (const paragraph of text.replace(/\r\n?/g, "\n").split(/\n\s*\n+/)) {
+    const trimmed = paragraph.trim();
+    if (!trimmed) continue;
+    const key = normalizeBlockKey(trimmed);
+    if (key && seenBlocks?.has(key)) {
+      deduplicated += 1;
+      continue;
+    }
+    if (key) seenBlocks?.add(key);
+    kept.push(trimmed);
+  }
+  return { text: kept.join("\n\n"), deduplicated };
+}
+
+function condenseText(
+  text: string,
+  terms: ReadonlyMap<string, number>,
+  maxChars: number,
+  seenBlocks?: Set<string>
+): CondensedText {
+  const originalChars = text.length;
+  if (originalChars <= maxChars) {
+    const deduped = dedupeParagraphs(text, seenBlocks ?? new Set<string>());
+    return {
+      text: deduped.text,
+      originalChars,
+      excerpted: false,
+      deduplicated: deduped.deduplicated
+    };
+  }
+
+  const localKeys = new Set<string>();
+  const blocks: ScoredBlock[] = [];
+  let deduplicated = 0;
+  for (const raw of splitIntoBlocks(text)) {
+    const key = normalizeBlockKey(raw);
+    if (!key) continue;
+    if (localKeys.has(key) || seenBlocks?.has(key)) {
+      deduplicated += 1;
+      continue;
+    }
+    localKeys.add(key);
+    blocks.push({ text: raw, score: scoreText(raw, terms), index: blocks.length });
+  }
+  if (blocks.length === 0) {
+    return { text: "", originalChars, excerpted: true, deduplicated };
+  }
+
+  const markerReserve = 80;
+  const budget = Math.max(100, maxChars - markerReserve);
+  const relevant = blocks
+    .filter((block) => block.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  const ordered = relevant.length > 0 ? relevant : blocks;
+  const chosen: Array<{ index: number; text: string }> = [];
+  let used = 0;
+  for (const block of ordered) {
+    if (used >= budget) break;
+    const separator = chosen.length > 0 ? 1 : 0;
+    const available = budget - used - separator;
+    if (available < 40) break;
+    if (block.text.length <= available) {
+      chosen.push({ index: block.index, text: block.text });
+      used += separator + block.text.length;
+    } else if (chosen.length === 0) {
+      chosen.push({ index: block.index, text: block.text.slice(0, available) });
+      used += available;
+    }
+  }
+  chosen.sort((a, b) => a.index - b.index);
+  if (seenBlocks) {
+    for (const block of chosen) {
+      const key = normalizeBlockKey(block.text);
+      if (key) seenBlocks.add(key);
+    }
+  }
+  const excerpt = chosen.map((block) => block.text).join("\n");
+  const marker = `\n...[已按题目相关性节选并去重，原文共 ${originalChars} 字符]`;
+  const resultText =
+    excerpt.length + marker.length <= maxChars
+      ? `${excerpt}${marker}`
+      : `${excerpt.slice(0, Math.max(0, maxChars - marker.length))}${marker}`;
+  return { text: resultText, originalChars, excerpted: true, deduplicated };
+}
+
+function isSearchPayload(record: Record<string, unknown>): boolean {
+  if (!Array.isArray(record.results)) return false;
+  return record.results.some(
+    (item) =>
+      item !== null &&
+      typeof item === "object" &&
+      ("url" in item || "snippet" in item || "title" in item)
+  );
+}
+
+function isFetchPayload(record: Record<string, unknown>): boolean {
+  return (
+    typeof record.content === "string" &&
+    (typeof record.url === "string" || typeof record.title === "string")
+  );
+}
+
+function condenseSearchItems(
+  items: readonly unknown[],
+  terms: ReadonlyMap<string, number>,
+  seenUrls: Set<string> | undefined,
+  seenBlocks: Set<string> | undefined
+): { results: Record<string, unknown>[]; deduplicatedResults: number; deduplicatedBlocks: number } {
+  const results: Record<string, unknown>[] = [];
+  let deduplicatedResults = 0;
+  let deduplicatedBlocks = 0;
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const rawUrl = typeof record.url === "string" ? record.url : "";
+    const urlKey = rawUrl ? normalizeUrl(rawUrl) : "";
+    if (urlKey) {
+      if (seenUrls?.has(urlKey)) {
+        deduplicatedResults += 1;
+        continue;
+      }
+      seenUrls?.add(urlKey);
+    }
+    const output: Record<string, unknown> = { ...record };
+    let snippetText = "";
+    let snippetChanged = false;
+    if (typeof record.snippet === "string" && record.snippet.trim()) {
+      const condensed = condenseText(record.snippet, terms, SEARCH_SNIPPET_MAX_CHARS);
+      snippetText = condensed.text;
+      snippetChanged =
+        condensed.excerpted || condensed.deduplicated > 0 || condensed.text !== record.snippet;
+      output.snippet = snippetText;
+      deduplicatedBlocks += condensed.deduplicated;
+    }
+    if (typeof record.summary === "string" && record.summary.trim()) {
+      const condensed = condenseText(record.summary, terms, SEARCH_SNIPPET_MAX_CHARS);
+      deduplicatedBlocks += condensed.deduplicated;
+      const sameAsSnippet =
+        snippetText.length > 0 &&
+        normalizeBlockKey(condensed.text) === normalizeBlockKey(snippetText);
+      if (sameAsSnippet) {
+        delete output.summary;
+        deduplicatedBlocks += 1;
+      } else {
+        output.summary = condensed.text;
+      }
+    }
+    if (typeof record.content === "string" && record.content.trim()) {
+      const condensed = condenseText(
+        record.content,
+        terms,
+        SEARCH_CONTENT_MAX_CHARS,
+        seenBlocks
+      );
+      deduplicatedBlocks += condensed.deduplicated;
+      if (condensed.text) output.content = condensed.text;
+      else delete output.content;
+    }
+    for (const [key, value] of Object.entries(output)) {
+      if (typeof value === "string" && value.length > 800) {
+        output[key] = value.slice(0, 800);
+      }
+    }
+    if (snippetChanged) output.snippetExcerpted = true;
+    results.push(output);
+  }
+  return { results, deduplicatedResults, deduplicatedBlocks };
+}
+
+function cloneWithLimits(
+  payload: Record<string, unknown>,
+  snippetLimit: number,
+  contentLimit: number
+): Record<string, unknown> {
+  const limitItems = (items: unknown): unknown =>
+    Array.isArray(items)
+      ? items.map((item) => {
+          if (!item || typeof item !== "object") return item;
+          const record = { ...(item as Record<string, unknown>) };
+          for (const key of ["snippet", "summary"] as const) {
+            const value = record[key];
+            if (typeof value === "string" && value.length > snippetLimit) {
+              record[key] = value.slice(0, snippetLimit);
+            }
+          }
+          if (typeof record.content === "string") {
+            if (contentLimit <= 0) delete record.content;
+            else if (record.content.length > contentLimit) {
+              record.content = record.content.slice(0, contentLimit);
+            }
+          }
+          return record;
+        })
+      : items;
+  const output: Record<string, unknown> = { ...payload };
+  if (payload.results !== undefined) output.results = limitItems(payload.results);
+  if (payload.crossCheck && typeof payload.crossCheck === "object") {
+    const crossCheck = {
+      ...(payload.crossCheck as Record<string, unknown>)
+    };
+    if (crossCheck.results !== undefined) {
+      crossCheck.results = limitItems(crossCheck.results);
+    }
+    output.crossCheck = crossCheck;
+  }
+  return output;
+}
+
+function fitSearchPayload(
+  payload: Record<string, unknown>,
+  maxChars: number
+): Record<string, unknown> {
+  if (JSON.stringify(payload).length <= maxChars) return payload;
+  let low = 0;
+  let high = SEARCH_SNIPPET_MAX_CHARS;
+  let best: Record<string, unknown> | undefined;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = cloneWithLimits(payload, mid, 0);
+    if (JSON.stringify(candidate).length <= maxChars) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  let output = best ?? cloneWithLimits(payload, 0, 0);
+  while (
+    JSON.stringify(output).length > maxChars &&
+    Array.isArray(output.results) &&
+    output.results.length > 1
+  ) {
+    output = {
+      ...output,
+      results: (output.results as unknown[]).slice(0, -1),
+      truncatedResults: true
+    };
+  }
+  return output;
+}
+
+function condenseSearchPayload(
+  record: Record<string, unknown>,
+  terms: ReadonlyMap<string, number>,
+  seenUrls: Set<string> | undefined,
+  seenBlocks: Set<string> | undefined
+): Record<string, unknown> {
+  const blockSeen = seenBlocks ?? new Set<string>();
+  const urlSeen = seenUrls ?? new Set<string>();
+  const main = condenseSearchItems(
+    record.results as readonly unknown[],
+    terms,
+    urlSeen,
+    blockSeen
+  );
+  const output: Record<string, unknown> = {
+    ...record,
+    results: main.results
+  };
+  let deduplicatedResults = main.deduplicatedResults;
+  let deduplicatedBlocks = main.deduplicatedBlocks;
+  if (record.crossCheck && typeof record.crossCheck === "object") {
+    const crossCheck = { ...(record.crossCheck as Record<string, unknown>) };
+    if (Array.isArray(crossCheck.results)) {
+      const condensedCross = condenseSearchItems(
+        crossCheck.results,
+        terms,
+        urlSeen,
+        blockSeen
+      );
+      crossCheck.results = condensedCross.results;
+      deduplicatedResults += condensedCross.deduplicatedResults;
+      deduplicatedBlocks += condensedCross.deduplicatedBlocks;
+    }
+    output.crossCheck = crossCheck;
+  }
+  if (deduplicatedResults > 0) output.deduplicatedResults = deduplicatedResults;
+  if (deduplicatedBlocks > 0) output.deduplicatedBlocks = deduplicatedBlocks;
+  return fitSearchPayload(output, SEARCH_EVIDENCE_MAX_CHARS);
+}
+
+function condenseFetchPayload(
+  record: Record<string, unknown>,
+  terms: ReadonlyMap<string, number>,
+  seenBlocks: Set<string> | undefined
+): Record<string, unknown> {
+  const original = record.content as string;
+  const condensed = condenseText(original, terms, FETCH_CONTENT_MAX_CHARS, seenBlocks);
+  const output: Record<string, unknown> = { ...record };
+  if (!condensed.text && original.trim()) {
+    output.content = "(该内容与先前工具结果重复，已去重)";
+    output.duplicateContent = true;
+  } else {
+    output.content = condensed.text;
+  }
+  if (condensed.excerpted) {
+    output.excerpted = true;
+    output.originalContentChars = condensed.originalChars;
+  }
+  if (condensed.deduplicated > 0) {
+    output.deduplicatedBlocks = condensed.deduplicated;
+  }
+  return output;
+}
+
+/**
+ * Condenses JSON search/fetch tool results into task-relevant evidence while
+ * retaining source metadata and deduplicating repeated URLs or paragraphs.
+ */
+export function condenseToolResult(
+  result: ToolExecutionResult,
+  context: EvidenceContext
+): ToolExecutionResult {
+  if (result.isError || !result.content.trim()) return result;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.content);
+  } catch {
+    return result;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return result;
+  const record = parsed as Record<string, unknown>;
+  const terms = buildTerms(context.task, context.call);
+  let condensed: Record<string, unknown> | undefined;
+  if (isSearchPayload(record)) {
+    condensed = condenseSearchPayload(
+      record,
+      terms,
+      context.seenUrls,
+      context.seenBlocks
+    );
+  } else if (isFetchPayload(record)) {
+    condensed = condenseFetchPayload(record, terms, context.seenBlocks);
+  }
+  if (!condensed) return result;
+  return { ...result, content: JSON.stringify(condensed) };
+}
