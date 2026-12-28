@@ -1,5 +1,17 @@
 import type { ToolExecutionResult } from "../agent";
 import type { ToolCall } from "../llm/types";
+import {
+  canonicalizeUrl,
+  classifyPageQuality,
+  classifySearchResultQuality,
+  classifySourceTier,
+  contentFingerprint,
+  qualityGuidance,
+  sourceTierRank,
+  type PageQualityAssessment,
+  type PageQualityKind,
+  type SourceTier
+} from "../source-quality";
 
 const SEARCH_EVIDENCE_MAX_CHARS = 5_000;
 const SEARCH_SNIPPET_MAX_CHARS = 500;
@@ -39,6 +51,8 @@ export interface EvidenceContext {
   seenUrls?: Set<string>;
   /** Normalized content blocks already emitted in this turn. */
   seenBlocks?: Set<string>;
+  /** Fetch content fingerprints already emitted in this turn, mapped to their source URL. */
+  seenContentFingerprints?: Map<string, string>;
 }
 
 interface CondensedText {
@@ -64,28 +78,6 @@ function normalizeBlockKey(text: string): string {
     .replace(/\s+/g, " ")
     .replace(/[“”"'‘’]/g, "")
     .trim();
-}
-
-function normalizeUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  try {
-    const url = new URL(trimmed);
-    url.hash = "";
-    for (const key of [...url.searchParams.keys()]) {
-      if (/^(?:utm_.+|gclid|fbclid)$/i.test(key)) url.searchParams.delete(key);
-    }
-    const pathname = url.pathname.replace(/\/+$/, "") || "/";
-    const params = [...url.searchParams.entries()].sort(([a], [b]) =>
-      a.localeCompare(b)
-    );
-    const search = params.length
-      ? `?${params.map(([key, value]) => `${key}=${value}`).join("&")}`
-      : "";
-    return `${url.protocol}//${url.host.toLowerCase()}${pathname}${search}`;
-  } catch {
-    return trimmed.toLowerCase().replace(/\/+$/, "");
-  }
 }
 
 function addTerm(terms: Map<string, number>, term: string, weight: number): void {
@@ -284,20 +276,24 @@ function isFetchPayload(record: Record<string, unknown>): boolean {
   );
 }
 
-function condenseSearchItems(
+interface SearchCandidate {
+  record: Record<string, unknown>;
+  quality: PageQualityAssessment;
+  sourceTier: SourceTier;
+  index: number;
+}
+
+function collectSearchCandidates(
   items: readonly unknown[],
-  terms: ReadonlyMap<string, number>,
-  seenUrls: Set<string> | undefined,
-  seenBlocks: Set<string> | undefined
-): { results: Record<string, unknown>[]; deduplicatedResults: number; deduplicatedBlocks: number } {
-  const results: Record<string, unknown>[] = [];
+  seenUrls: Set<string> | undefined
+): { candidates: SearchCandidate[]; deduplicatedResults: number } {
+  const candidates: SearchCandidate[] = [];
   let deduplicatedResults = 0;
-  let deduplicatedBlocks = 0;
   for (const item of items) {
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
     const rawUrl = typeof record.url === "string" ? record.url : "";
-    const urlKey = rawUrl ? normalizeUrl(rawUrl) : "";
+    const urlKey = rawUrl ? canonicalizeUrl(rawUrl) : "";
     if (urlKey) {
       if (seenUrls?.has(urlKey)) {
         deduplicatedResults += 1;
@@ -305,7 +301,41 @@ function condenseSearchItems(
       }
       seenUrls?.add(urlKey);
     }
+    const quality = classifySearchResultQuality({
+      title: typeof record.title === "string" ? record.title : undefined,
+      url: rawUrl || undefined,
+      snippet: typeof record.snippet === "string" ? record.snippet : undefined,
+      summary: typeof record.summary === "string" ? record.summary : undefined,
+      content: typeof record.content === "string" ? record.content : undefined
+    });
+    const sourceTier = rawUrl ? classifySourceTier(rawUrl) : "unknown";
+    candidates.push({ record, quality, sourceTier, index: candidates.length });
+  }
+  return { candidates, deduplicatedResults };
+}
+
+function condenseSearchCandidates(
+  candidates: readonly SearchCandidate[],
+  terms: ReadonlyMap<string, number>,
+  seenBlocks: Set<string> | undefined
+): { results: Record<string, unknown>[]; deduplicatedBlocks: number } {
+  const results: Record<string, unknown>[] = [];
+  let deduplicatedBlocks = 0;
+  const ordered = [...candidates].sort(
+    (a, b) =>
+      sourceTierRank(a.sourceTier) - sourceTierRank(b.sourceTier) ||
+      a.index - b.index
+  );
+  for (const candidate of ordered) {
+    const record = candidate.record;
     const output: Record<string, unknown> = { ...record };
+    if (candidate.sourceTier !== "unknown") {
+      output.sourceTier = candidate.sourceTier;
+    }
+    if (candidate.quality.kind !== "ok") {
+      output.sourceQuality = candidate.quality.kind;
+      output.warning = qualityGuidance(candidate.quality.kind);
+    }
     let snippetText = "";
     let snippetChanged = false;
     if (typeof record.snippet === "string" && record.snippet.trim()) {
@@ -348,7 +378,7 @@ function condenseSearchItems(
     if (snippetChanged) output.snippetExcerpted = true;
     results.push(output);
   }
-  return { results, deduplicatedResults, deduplicatedBlocks };
+  return { results, deduplicatedBlocks };
 }
 
 function cloneWithLimits(
@@ -431,46 +461,137 @@ function condenseSearchPayload(
 ): Record<string, unknown> {
   const blockSeen = seenBlocks ?? new Set<string>();
   const urlSeen = seenUrls ?? new Set<string>();
-  const main = condenseSearchItems(
+  const mainCollected = collectSearchCandidates(
     record.results as readonly unknown[],
-    terms,
-    urlSeen,
-    blockSeen
+    urlSeen
   );
+  let crossCollected:
+    | { candidates: SearchCandidate[]; deduplicatedResults: number }
+    | undefined;
+  let crossCheck: Record<string, unknown> | undefined;
+  if (record.crossCheck && typeof record.crossCheck === "object") {
+    crossCheck = { ...(record.crossCheck as Record<string, unknown>) };
+    if (Array.isArray(crossCheck.results)) {
+      crossCollected = collectSearchCandidates(
+        crossCheck.results,
+        urlSeen
+      );
+    }
+  }
+  const allCandidates = [
+    ...mainCollected.candidates,
+    ...(crossCollected?.candidates ?? [])
+  ];
+  const hasUsableResult = allCandidates.some(
+    (candidate) => candidate.quality.kind === "ok"
+  );
+  const mainKept = hasUsableResult
+    ? mainCollected.candidates.filter((candidate) => candidate.quality.kind === "ok")
+    : mainCollected.candidates;
+  const crossKept = crossCollected
+    ? hasUsableResult
+      ? crossCollected.candidates.filter(
+          (candidate) => candidate.quality.kind === "ok"
+        )
+      : crossCollected.candidates
+    : [];
+  const filteredLowQualityResults =
+    allCandidates.length - mainKept.length - crossKept.length;
+  const main = condenseSearchCandidates(mainKept, terms, blockSeen);
   const output: Record<string, unknown> = {
     ...record,
     results: main.results
   };
-  let deduplicatedResults = main.deduplicatedResults;
+  let deduplicatedResults =
+    mainCollected.deduplicatedResults +
+    (crossCollected?.deduplicatedResults ?? 0);
   let deduplicatedBlocks = main.deduplicatedBlocks;
-  if (record.crossCheck && typeof record.crossCheck === "object") {
-    const crossCheck = { ...(record.crossCheck as Record<string, unknown>) };
-    if (Array.isArray(crossCheck.results)) {
-      const condensedCross = condenseSearchItems(
-        crossCheck.results,
+  if (crossCheck) {
+    if (crossCollected) {
+      const condensedCross = condenseSearchCandidates(
+        crossKept,
         terms,
-        urlSeen,
         blockSeen
       );
       crossCheck.results = condensedCross.results;
-      deduplicatedResults += condensedCross.deduplicatedResults;
       deduplicatedBlocks += condensedCross.deduplicatedBlocks;
     }
     output.crossCheck = crossCheck;
   }
   if (deduplicatedResults > 0) output.deduplicatedResults = deduplicatedResults;
   if (deduplicatedBlocks > 0) output.deduplicatedBlocks = deduplicatedBlocks;
+  if (filteredLowQualityResults > 0) {
+    output.filteredLowQualityResults = filteredLowQualityResults;
+    output.warning = `已过滤 ${filteredLowQualityResults} 条登录页、验证码页等低质量搜索结果；请优先使用官方或一手来源，关键事实回到原文核实。`;
+  } else if (!hasUsableResult && allCandidates.length > 0) {
+    output.lowQualityResults = allCandidates.length;
+    output.warning =
+      "搜索结果疑似登录页或验证码页，未取得可核实正文；请更换查询词或改用其他来源，不要直接据此作答。";
+  }
   return fitSearchPayload(output, SEARCH_EVIDENCE_MAX_CHARS);
+}
+
+function isPageQualityKind(value: unknown): value is PageQualityKind {
+  return (
+    value === "ok" ||
+    value === "login" ||
+    value === "captcha" ||
+    value === "empty" ||
+    value === "navigation" ||
+    value === "error"
+  );
 }
 
 function condenseFetchPayload(
   record: Record<string, unknown>,
   terms: ReadonlyMap<string, number>,
-  seenBlocks: Set<string> | undefined
+  seenBlocks: Set<string> | undefined,
+  seenContentFingerprints: Map<string, string> | undefined
 ): Record<string, unknown> {
   const original = record.content as string;
-  const condensed = condenseText(original, terms, FETCH_CONTENT_MAX_CHARS, seenBlocks);
   const output: Record<string, unknown> = { ...record };
+  const pageUrl =
+    typeof record.url === "string"
+      ? record.url
+      : typeof record.finalUrl === "string"
+        ? record.finalUrl
+        : typeof record.requestedUrl === "string"
+          ? record.requestedUrl
+          : "";
+  if (typeof output.sourceTier !== "string" && pageUrl) {
+    const tier = classifySourceTier(pageUrl);
+    if (tier !== "unknown") output.sourceTier = tier;
+  }
+  let qualityKind: PageQualityKind;
+  if (isPageQualityKind(record.sourceQuality)) {
+    qualityKind = record.sourceQuality;
+  } else {
+    qualityKind = classifyPageQuality({
+      title: typeof record.title === "string" ? record.title : undefined,
+      url: pageUrl || undefined,
+      content: original,
+      status: typeof record.status === "number" ? record.status : undefined
+    }).kind;
+  }
+  if (qualityKind !== "ok") {
+    output.sourceQuality = qualityKind;
+    if (typeof output.warning !== "string" || !output.warning.trim()) {
+      output.warning = qualityGuidance(qualityKind);
+    }
+  }
+
+  const fingerprint = contentFingerprint(original);
+  const previousUrl = fingerprint
+    ? seenContentFingerprints?.get(fingerprint)
+    : undefined;
+  if (fingerprint && previousUrl !== undefined) {
+    output.content = `(该页面正文与先前抓取的 ${previousUrl} 重复，已去重；请优先使用原来源)`;
+    output.duplicateContent = true;
+    if (previousUrl && previousUrl !== pageUrl) output.duplicateOf = previousUrl;
+    return output;
+  }
+
+  const condensed = condenseText(original, terms, FETCH_CONTENT_MAX_CHARS, seenBlocks);
   if (!condensed.text && original.trim()) {
     output.content = "(该内容与先前工具结果重复，已去重)";
     output.duplicateContent = true;
@@ -483,6 +604,10 @@ function condenseFetchPayload(
   }
   if (condensed.deduplicated > 0) {
     output.deduplicatedBlocks = condensed.deduplicated;
+  }
+  if (fingerprint && seenContentFingerprints && !output.duplicateContent) {
+    const label = pageUrl || "(先前页面)";
+    seenContentFingerprints.set(fingerprint, label);
   }
   return output;
 }
@@ -514,7 +639,12 @@ export function condenseToolResult(
       context.seenBlocks
     );
   } else if (isFetchPayload(record)) {
-    condensed = condenseFetchPayload(record, terms, context.seenBlocks);
+    condensed = condenseFetchPayload(
+      record,
+      terms,
+      context.seenBlocks,
+      context.seenContentFingerprints
+    );
   }
   if (!condensed) return result;
   return { ...result, content: JSON.stringify(condensed) };

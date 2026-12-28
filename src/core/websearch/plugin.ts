@@ -34,7 +34,7 @@ export function createWebSearchPlugin(options: WebSearchPluginOptions = {}): Age
       context.tools.register({
         name: "web_search",
         description:
-          `搜索互联网并返回标题、链接和摘要。默认只使用主搜索后端；当主后端结果缺少查询要求的引号关键词、site: 站点或平台来源时，会自动换下一个后端重试。需要对比来源或结论不确定时可传 crossCheck=true 调用第二个后端核实。${allowAnswer ? "" : "工具不会返回搜索服务商生成的结论性摘要，必须依据结果链接、摘要和网页原文自行核实。"}`,
+          `搜索互联网并返回标题、链接和摘要。默认只使用主搜索后端；当主后端结果缺少查询要求的引号关键词、site: 站点或平台来源，或结果疑似登录页/验证码页时，会自动换下一个后端或精简查询重试。结果会标注 sourceTier（official/primary/secondary/ugc），请优先采用官方或一手来源并核实原文；若结果提示被过滤或缺少可用来源，请更换查询词或改用其他来源。需要对比来源或结论不确定时可传 crossCheck=true 调用第二个后端核实。${allowAnswer ? "" : "工具不会返回搜索服务商生成的结论性摘要，必须依据结果链接、摘要和网页原文自行核实。"}`,
         ...(options.maxResultChars !== undefined
           ? { maxResultChars: options.maxResultChars }
           : {}),

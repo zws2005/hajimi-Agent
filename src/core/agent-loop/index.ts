@@ -6,6 +6,7 @@ import { PluginRegistry } from "../plugins/providers/deepseek";
 import type { AgentHookResult, AgentPlugin } from "../plugins/providers/deepseek";
 import { SessionLog } from "../session";
 import type { SessionRecord } from "../session/types";
+import { canonicalizeUrl } from "../source-quality";
 import { condenseToolResult } from "./evidence";
 
 export interface AgentLoopOptions {
@@ -449,6 +450,11 @@ export class AgentLoop {
     let stopReason = "已达到工具调用步数上限";
     const seenEvidenceUrls = new Set<string>();
     const seenEvidenceBlocks = new Set<string>();
+    const seenContentFingerprints = new Map<string, string>();
+    const urlFetchCache = new Map<
+      string,
+      { promise: Promise<ToolExecutionResult>; url: string }
+    >();
     try {
       await plugins.setup(this.plugins);
 
@@ -588,14 +594,15 @@ export class AgentLoop {
         }
         const results = await Promise.all(
           response.toolCalls.map((call) =>
-            this.executeCall(
+            this.executeCallWithUrlCache(
               call,
               session,
               toolAbort.signal,
               plugins,
               turnId,
               step,
-              messages
+              messages,
+              urlFetchCache
             )
           )
         );
@@ -606,7 +613,8 @@ export class AgentLoop {
             task: input,
             call,
             seenUrls: seenEvidenceUrls,
-            seenBlocks: seenEvidenceBlocks
+            seenBlocks: seenEvidenceBlocks,
+            seenContentFingerprints
           });
           session.append({ type: "tool/result", result });
           messages.push({
@@ -775,6 +783,60 @@ export class AgentLoop {
       role: "system",
       content: `${system.content}\n\n${additions.join("\n\n")}`
     };
+  }
+
+  private async executeCallWithUrlCache(
+    call: ToolCall,
+    session: SessionLog,
+    signal: AbortSignal,
+    plugins: PluginRegistry,
+    turnId: string,
+    step: number,
+    messages: readonly ChatMessage[],
+    cache: Map<string, { promise: Promise<ToolExecutionResult>; url: string }>
+  ): Promise<ToolExecutionResult> {
+    if (call.name !== "web_fetch" && call.name !== "crawl_url") {
+      return this.executeCall(call, session, signal, plugins, turnId, step, messages);
+    }
+    const rawUrl = call.arguments?.url;
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+      return this.executeCall(call, session, signal, plugins, turnId, step, messages);
+    }
+    const canonicalUrl = canonicalizeUrl(rawUrl);
+    const key = `${call.name}:${canonicalUrl}`;
+    const existing = cache.get(key);
+    if (existing) {
+      const previous = await existing.promise;
+      const duplicateNotice = previous.isError
+        ? "同一 URL 本轮已尝试抓取但失败，未重复请求；请更换查询词或改用其他来源，不要重复抓取同一 URL。"
+        : "同一 URL 已在本轮抓取过，未重复请求；请直接使用先前的工具结果，不要重复抓取同一 URL；如信息不足请更换查询词或来源。";
+      return {
+        callId: call.id,
+        name: call.name,
+        content: JSON.stringify({
+          duplicateUrl: true,
+          url: existing.url,
+          ...(previous.isError ? { previousFailed: true } : {}),
+          message: duplicateNotice
+        }),
+        isError: false,
+        durationMs: 0
+      };
+    }
+    const promise = this.executeCall(
+      call,
+      session,
+      signal,
+      plugins,
+      turnId,
+      step,
+      messages
+    ).catch((error) => {
+      cache.delete(key);
+      throw error;
+    });
+    cache.set(key, { promise, url: canonicalUrl });
+    return promise;
   }
 
   private async executeCall(

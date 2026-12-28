@@ -1,3 +1,4 @@
+import { classifySearchResultQuality } from "../source-quality";
 import type {
   SearchCrossCheck,
   SearchOptions,
@@ -7,14 +8,6 @@ import type {
 
 const DEFAULT_AUTO_CROSS_CHECK_MIN_RESULTS = 2;
 const DEFAULT_CROSS_CHECK_LIMIT = 3;
-
-const LOGIN_GATE_PATTERNS = [
-  /请(?:先)?登录(?:后)?(?:查看|继续|浏览|阅读)/,
-  /登录(?:后)?(?:查看|继续|浏览|阅读|展开)/,
-  /sign\s*in\s+to\s+(?:continue|view|see)/i,
-  /log\s*in\s+to\s+(?:continue|view|see)/i,
-  /(?:must|need to)\s+(?:sign in|log in)/i
-];
 
 const INTERACTION_TERMS_PATTERN =
   /(赞同了回答|赞同了该回答|赞同|点赞|喜欢|收藏|回答|文章|视频|动态|评论|转发)/g;
@@ -259,8 +252,8 @@ function evaluateCoverage(
 }
 
 function isRestrictedResult(result: SearchResponse["results"][number]): boolean {
-  const text = resultText(result);
-  return LOGIN_GATE_PATTERNS.some((pattern) => pattern.test(text));
+  const quality = classifySearchResultQuality(result);
+  return quality.kind === "login" || quality.kind === "captcha";
 }
 
 function areAllResultsRestricted(response: SearchResponse): boolean {
@@ -421,7 +414,9 @@ export class FallbackSearchProvider implements SearchProvider {
         }
       }
     }
-    throw new Error(`All search providers failed: ${failures.join("; ")}`);
+    throw new Error(
+      `All search providers failed: ${failures.join("; ")}。请更换查询词或改用其他来源重试。`
+    );
   }
 
   private crossCheckReason(

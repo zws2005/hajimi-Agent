@@ -1,3 +1,4 @@
+import { classifyPageQuality } from "../source-quality";
 import type {
   WebFetchOptions,
   WebFetchProvider,
@@ -10,22 +11,6 @@ function abortedError(signal: AbortSignal): Error {
   error.name = "AbortError";
   return error;
 }
-
-const STRONG_CHALLENGE_PATTERNS: readonly RegExp[] = [
-  /请完成.{0,8}(?:安全|人机|滑块|滑动)?验证|拖动滑块|滑动验证|滑块验证|人机验证/i,
-  /verify (?:that )?you are (?:a )?human|checking your browser|just a moment|attention required|access denied|request blocked|unusual traffic/i,
-  /enable javascript and cookies|please enable cookies|javascript is required|you need to enable javascript/i,
-  /before you continue to youtube/i
-];
-
-const CONTEXT_CHALLENGE_PATTERNS: readonly RegExp[] = [
-  /安全验证|验证码|captcha/i
-];
-
-const LOGIN_WALL_PATTERNS: readonly RegExp[] = [
-  /登录后(?:查看|可见|继续|使用|可查看|即可)|请先登录|登录即可|扫码登录/i,
-  /sign in to continue|sign in to confirm|log in to continue|you must be logged in|login required/i
-];
 
 const MARKDOWN_IMAGE_PATTERN = /!\[[^\]]*\]\([^)]*\)/g;
 const MARKDOWN_LINK_PATTERN = /\[[^\]]*\]\([^)]*\)/g;
@@ -86,35 +71,13 @@ function isLowQualityExtractionResult(result: WebFetchResult): boolean {
 
 export function isBlockedOrChallengeResult(result: WebFetchResult): boolean {
   if (result.status >= 400) return true;
-  const content = result.content.replace(/\s+/g, " ").trim();
-  if (!content) return false;
-  if (
-    /^\s*(?:安全验证|人机验证|验证码|just a moment|access denied|attention required|before you continue)/i.test(
-      result.title
-    ) &&
-    content.length < 1_500
-  ) {
-    return true;
-  }
-  if (
-    content.length < 2_000 &&
-    STRONG_CHALLENGE_PATTERNS.some((pattern) => pattern.test(content))
-  ) {
-    return true;
-  }
-  if (
-    content.length < 500 &&
-    CONTEXT_CHALLENGE_PATTERNS.some((pattern) => pattern.test(content))
-  ) {
-    return true;
-  }
-  if (
-    content.length < 1_200 &&
-    LOGIN_WALL_PATTERNS.some((pattern) => pattern.test(content))
-  ) {
-    return true;
-  }
-  return false;
+  const kind = classifyPageQuality({
+    title: result.title,
+    url: result.finalUrl,
+    content: result.content,
+    status: result.status
+  }).kind;
+  return kind === "login" || kind === "captcha";
 }
 
 const DEFAULT_PROVIDER_TIMEOUT_MS = 15_000;
@@ -219,12 +182,26 @@ export class FallbackWebFetchProvider implements WebFetchProvider {
           failures.push(`${provider.name}: empty content`);
           continue;
         }
-        if (isBlockedOrChallengeResult(result)) {
-          failures.push(`${provider.name}: blocked or challenge page`);
+        const quality = classifyPageQuality({
+          title: result.title,
+          url: result.finalUrl,
+          content: result.content,
+          status: result.status
+        });
+        if (
+          quality.kind === "captcha" ||
+          quality.kind === "login" ||
+          quality.kind === "error"
+        ) {
+          failures.push(`${provider.name}: blocked or challenge page (${quality.kind})`);
           continue;
         }
-        if (isLowQualityExtractionResult(result)) {
-          failures.push(`${provider.name}: low-quality extraction`);
+        if (
+          quality.kind === "empty" ||
+          quality.kind === "navigation" ||
+          isLowQualityExtractionResult(result)
+        ) {
+          failures.push(`${provider.name}: low-quality extraction (${quality.kind})`);
           continue;
         }
         return result;
@@ -236,7 +213,7 @@ export class FallbackWebFetchProvider implements WebFetchProvider {
       }
     }
     throw new Error(
-      `All web fetch providers failed: ${failures.join("; ")}`
+      `All web fetch providers failed: ${failures.join("; ")}。请更换查询词或改用其他来源重试。`
     );
   }
 }
