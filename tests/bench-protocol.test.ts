@@ -103,11 +103,11 @@ test("buildHarnessTrace follows the harness role and field schema", () => {
   });
   assert.deepEqual(
     records.map((entry) => entry.role),
-    ["system", "user", "tool", "assistant"]
+    ["system", "user", "assistant", "tool", "assistant"]
   );
 
   const lines = parseTrace(serializeHarnessTrace(records));
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 5);
   const allowed: Record<string, string[]> = {
     system: ["seq", "turn", "time", "role", "content"],
     user: ["seq", "turn", "time", "role", "content"],
@@ -135,10 +135,16 @@ test("buildHarnessTrace follows the harness role and field schema", () => {
         typeof line.end_time === "number" && line.end_time >= (line.time as number)
       );
     } else {
-      assert.ok(typeof line.content === "string" && line.content.length > 0);
+      assert.ok(typeof line.content === "string");
+      if (role !== "assistant") {
+        assert.ok(line.content.length > 0);
+      }
     }
   });
 
+  const assistantMessages = lines.filter((line) => line.role === "assistant");
+  assert.equal(assistantMessages[0]?.content, "");
+  assert.equal(assistantMessages[1]?.content, "最终答案");
   const tool = lines.find((line) => line.role === "tool")!;
   assert.deepEqual(tool.arguments, { url: "https://example.com" });
   assert.equal(tool.result, "页面正文");

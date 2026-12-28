@@ -172,15 +172,16 @@ export function buildHarnessTrace(
     const time = Math.max(lastTime, eventTime(event, lastTime));
     lastTime = time;
     if (event.type === "assistant/message") {
-      for (const call of event.message.toolCalls ?? []) {
+      const toolCalls = event.message.toolCalls ?? [];
+      for (const call of toolCalls) {
         pending.set(call.id, call);
       }
-      if (event.message.content.trim()) {
+      if (event.message.content.trim() || toolCalls.length > 0) {
         records.push({
           role: "assistant",
           turn: 1,
           time,
-          content: event.message.content
+          content: event.message.content.trim() ? event.message.content : ""
         });
       }
       continue;
