@@ -58,6 +58,37 @@ test("web-fetch reads HTML without writing crawl output", async () => {
   }
 });
 
+test("web-fetch preserves markdown tables beyond maxChars", async () => {
+  const originalFetch = globalThis.fetch;
+  const rows = Array.from(
+    { length: 240 },
+    (_, index) => `| 第${index + 1}号单位 | 示例路${index + 1}号 |`
+  );
+  const table = [
+    "| 单位名称 | 地址 |",
+    "| --- | --- |",
+    ...rows
+  ].join("\n");
+  globalThis.fetch = async () =>
+    new Response(table, {
+      status: 200,
+      headers: { "content-type": "text/plain; charset=utf-8" }
+    });
+
+  try {
+    const result = await new WebFetchService().fetch(
+      "https://example.com/table",
+      { maxChars: 2_000 }
+    );
+    assert.ok(result.content.length > 2_000);
+    assert.match(result.content, /\| 第1号单位 \|/);
+    assert.match(result.content, /\| 第240号单位 \|/);
+    assert.equal(result.truncated, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("web-fetch returns JSON and plain content as text", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>

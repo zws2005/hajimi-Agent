@@ -17,6 +17,7 @@ const SEARCH_EVIDENCE_MAX_CHARS = 5_000;
 const SEARCH_SNIPPET_MAX_CHARS = 500;
 const SEARCH_CONTENT_MAX_CHARS = 1_000;
 const FETCH_CONTENT_MAX_CHARS = 8_000;
+const TABLE_FETCH_CONTENT_MAX_CHARS = 16_000;
 const MAX_TERMS = 800;
 
 const ASCII_STOPWORDS = new Set([
@@ -66,6 +67,7 @@ interface ScoredBlock {
   text: string;
   score: number;
   index: number;
+  isTable: boolean;
 }
 
 function normalizeWhitespace(text: string): string {
@@ -82,22 +84,64 @@ function isMarkdownTableBlock(text: string): boolean {
   );
 }
 
+function markdownTableChars(text: string): number {
+  let total = 0;
+  for (const paragraph of text.replace(/\r\n?/g, "\n").split(/\n\s*\n+/)) {
+    const trimmed = paragraph.trim();
+    if (isMarkdownTableBlock(trimmed)) total += trimmed.length + 2;
+  }
+  return total;
+}
+
 function truncateBlock(text: string, available: number): string {
   if (!isMarkdownTableBlock(text)) return text.slice(0, available);
   const lines = text.split("\n");
   if (lines.length <= 2) return text.slice(0, available);
-  const suffix = "\n[表格行过多，已截断]";
-  const kept = lines.slice(0, 2);
-  let used = kept.join("\n").length;
-  for (const line of lines.slice(2)) {
-    if (used + line.length + 1 + suffix.length > available) break;
-    kept.push(line);
-    used += line.length + 1;
+  const suffix = "\n[表格行过多，已保留首尾完整行并省略中间行]";
+  const header = lines.slice(0, 2);
+  const headerText = header.join("\n");
+  if (headerText.length + suffix.length >= available) {
+    return `${headerText.slice(0, Math.max(0, available - suffix.length))}${suffix}`;
   }
-  if (kept.length === 2) {
-    return `${kept.join("\n").slice(0, Math.max(0, available - suffix.length))}${suffix}`;
+  const rows = lines.slice(2);
+  let budget = available - headerText.length - suffix.length - 1;
+  let left = 0;
+  let right = rows.length - 1;
+  let side = 0;
+  const head: string[] = [];
+  const tail: string[] = [];
+  while (left <= right) {
+    const line = side === 0 ? rows[left]! : rows[right]!;
+    const cost = line.length + 1;
+    if (cost > budget) {
+      if (left === right) break;
+      const otherLine = side === 0 ? rows[right]! : rows[left]!;
+      const otherCost = otherLine.length + 1;
+      if (otherCost > budget) break;
+      if (side === 0) {
+        tail.unshift(rows[right]!);
+        right -= 1;
+      } else {
+        head.push(rows[left]!);
+        left += 1;
+      }
+      budget -= otherCost;
+      side = side === 0 ? 1 : 0;
+      continue;
+    }
+    if (side === 0) {
+      head.push(rows[left]!);
+      left += 1;
+    } else {
+      tail.unshift(rows[right]!);
+      right -= 1;
+    }
+    budget -= cost;
+    side = side === 0 ? 1 : 0;
   }
-  return `${kept.join("\n")}${suffix}`;
+  const keptRows = [...head, ...tail];
+  if (keptRows.length === 0) return `${headerText}${suffix}`;
+  return `${headerText}\n${keptRows.join("\n")}${suffix}`;
 }
 
 function normalizeBlockKey(text: string): string {
@@ -248,7 +292,12 @@ function condenseText(
       continue;
     }
     localKeys.add(key);
-    blocks.push({ text: raw, score: scoreText(raw, terms), index: blocks.length });
+    blocks.push({
+      text: raw,
+      score: scoreText(raw, terms),
+      index: blocks.length,
+      isTable: isMarkdownTableBlock(raw)
+    });
   }
   if (blocks.length === 0) {
     return { text: "", originalChars, excerpted: true, deduplicated };
@@ -256,13 +305,20 @@ function condenseText(
 
   const markerReserve = 80;
   const budget = Math.max(100, maxChars - markerReserve);
-  const relevant = blocks
+  const tables = blocks
+    .filter((block) => block.isTable)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  const nonTables = blocks.filter((block) => !block.isTable);
+  const relevantOthers = nonTables
     .filter((block) => block.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index);
-  const ordered = relevant.length > 0 ? relevant : blocks;
+  const orderedOthers =
+    relevantOthers.length > 0
+      ? relevantOthers
+      : [...nonTables].sort((a, b) => a.index - b.index);
   const chosen: Array<{ index: number; text: string }> = [];
   let used = 0;
-  for (const block of ordered) {
+  for (const block of [...tables, ...orderedOthers]) {
     if (used >= budget) break;
     const separator = chosen.length > 0 ? 1 : 0;
     const available = budget - used - separator;
@@ -623,7 +679,15 @@ function condenseFetchPayload(
     return output;
   }
 
-  const condensed = condenseText(original, terms, FETCH_CONTENT_MAX_CHARS, seenBlocks);
+  const tableChars = markdownTableChars(original);
+  const contentBudget =
+    tableChars > 0
+      ? Math.max(
+          FETCH_CONTENT_MAX_CHARS,
+          Math.min(TABLE_FETCH_CONTENT_MAX_CHARS, tableChars + 200)
+        )
+      : FETCH_CONTENT_MAX_CHARS;
+  const condensed = condenseText(original, terms, contentBudget, seenBlocks);
   if (!condensed.text && original.trim()) {
     output.content = "(该内容与先前工具结果重复，已去重)";
     output.duplicateContent = true;

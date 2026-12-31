@@ -191,6 +191,71 @@ test("fetch evidence keeps long markdown tables intact instead of filtering rows
   assert.match(parsed.content, /\| 第120号博物馆 \| 北京市示例路120号 \| 免费 \|/);
 });
 
+test("fetch evidence keeps long markdown tables complete beyond the normal budget", () => {
+  const rows = Array.from(
+    { length: 280 },
+    (_, index) =>
+      `| 第${index + 1}号单位 | 北京市示例路${index + 1}号 | 2025-01-01 |`
+  );
+  const table = [
+    "| 单位名称 | 地址 | 日期 |",
+    "| --- | --- | --- |",
+    ...rows
+  ].join("\n");
+  assert.ok(table.length > 8_000);
+  const result = toolResult("web_fetch", {
+    title: "完整名单",
+    url: "https://example.com/list",
+    content: `${table}\n\n${Array.from(
+      { length: 20 },
+      (_, index) => `Unrelated footer paragraph ${index}: ${"filler ".repeat(20)}`
+    ).join("\n\n")}`,
+    images: [],
+    truncated: false
+  });
+  const condensed = condenseToolResult(result, {
+    task: "列出完整名单"
+  });
+  const parsed = JSON.parse(condensed.content) as {
+    content: string;
+    excerpted?: boolean;
+  };
+  assert.equal(parsed.excerpted, true);
+  assert.ok(parsed.content.length <= 16_000);
+  assert.match(parsed.content, /\| 第1号单位 \|/);
+  assert.match(parsed.content, /\| 第280号单位 \|/);
+  assert.doesNotMatch(parsed.content, /表格行过多/);
+});
+
+test("oversized markdown tables keep first and last complete rows", () => {
+  const rows = Array.from(
+    { length: 700 },
+    (_, index) =>
+      `| 第${index + 1}号单位 | 北京市示例路${index + 1}号 | 2025-01-01 |`
+  );
+  const table = [
+    "| 单位名称 | 地址 | 日期 |",
+    "| --- | --- | --- |",
+    ...rows
+  ].join("\n");
+  const result = toolResult("web_fetch", {
+    title: "超长名单",
+    url: "https://example.com/long-list",
+    content: table,
+    images: [],
+    truncated: false
+  });
+  const condensed = condenseToolResult(result, {
+    task: "列出完整名单"
+  });
+  const parsed = JSON.parse(condensed.content) as { content: string };
+  assert.ok(parsed.content.length <= 16_000);
+  assert.match(parsed.content, /\| 单位名称 \| 地址 \| 日期 \|/);
+  assert.match(parsed.content, /\| 第1号单位 \|/);
+  assert.match(parsed.content, /\| 第700号单位 \|/);
+  assert.match(parsed.content, /保留首尾完整行/);
+});
+
 test("non-search and non-fetch tool results are left unchanged", () => {
   const plainResult = {
     callId: "call-1",

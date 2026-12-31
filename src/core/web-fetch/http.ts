@@ -6,6 +6,35 @@ import type {
   WebFetchResult
 } from "./types";
 
+const TABLE_CONTENT_MAX_CHARS = 16_000;
+
+function isMarkdownTableLine(value: string): boolean {
+  const line = value.trim();
+  return line.startsWith("|") && line.endsWith("|");
+}
+
+function isMarkdownTableSeparator(value: string): boolean {
+  return /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(value.trim());
+}
+
+function containsMarkdownTable(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  for (let index = 0; index + 1 < lines.length; index += 1) {
+    if (
+      isMarkdownTableLine(lines[index]!) &&
+      isMarkdownTableSeparator(lines[index + 1]!)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function effectiveMaxChars(content: string, maxChars: number): number {
+  if (!containsMarkdownTable(content)) return maxChars;
+  return Math.min(200_000, Math.max(maxChars, TABLE_CONTENT_MAX_CHARS));
+}
+
 function boundedMaxChars(value: number | undefined): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 40_000;
@@ -58,6 +87,7 @@ export class HttpWebFetchProvider implements WebFetchProvider {
         finalUrl: fetched.finalUrl
       });
       const content = page.content || page.description;
+      const limit = effectiveMaxChars(content, maxChars);
       return {
         provider: this.name,
         requestedUrl: url,
@@ -69,7 +99,7 @@ export class HttpWebFetchProvider implements WebFetchProvider {
         author: page.author,
         publishedAt: page.publishedAt,
         language: page.language,
-        content: content.slice(0, maxChars),
+        content: sliceAtLineBoundary(content, limit),
         headings: page.headings.slice(0, 50).map((heading) => heading.text),
         links: page.links.slice(0, 50),
         ...(page.pagination?.length
@@ -79,12 +109,13 @@ export class HttpWebFetchProvider implements WebFetchProvider {
         ...(page.breadcrumb?.length ? { breadcrumb: page.breadcrumb.slice(0, 8) } : {}),
         images: page.images.slice(0, 50),
         contentLength: content.length,
-        truncated: content.length > maxChars,
+        truncated: content.length > limit,
         fetchedAt: page.fetchedAt
       };
     }
 
     const content = normalizeMultilineText(fetched.html);
+    const limit = effectiveMaxChars(content, maxChars);
     return {
       provider: this.name,
       requestedUrl: url,
@@ -96,12 +127,12 @@ export class HttpWebFetchProvider implements WebFetchProvider {
       author: "",
       publishedAt: "",
       language: "",
-      content: sliceAtLineBoundary(content, maxChars),
+      content: sliceAtLineBoundary(content, limit),
       headings: [],
       links: [],
       images: [],
       contentLength: content.length,
-      truncated: content.length > maxChars,
+      truncated: content.length > limit,
       fetchedAt: new Date().toISOString()
     };
   }

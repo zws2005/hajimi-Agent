@@ -1585,3 +1585,47 @@ test("agent loop does not repeat the fetch reminder after a failed web_fetch", a
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("agent loop adds checklist guidance to later progress prompts", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-checklist-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "checklist",
+      async complete(request) {
+        requests.push(request);
+        calls += 1;
+        if (calls <= 2) {
+          return {
+            content: "",
+            toolCalls: [{ id: `call-${calls}`, name: "echo", arguments: { text: String(calls) } }]
+          };
+        }
+        return { content: "完成", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      sessionDirectory: directory
+    }).run("列出名单");
+
+    assert.equal(result.output, "完成");
+    assert.equal(calls, 3);
+    const thirdRequestText = requests[2]?.messages.at(-1)?.content ?? "";
+    assert.match(thirdRequestText, /对象\/列清单/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
