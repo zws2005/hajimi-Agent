@@ -40,6 +40,13 @@ test("classifies login, captcha, empty, navigation, error and normal pages", () 
   assert.equal(classifyPageQuality({ title: "Tiny", content: "hello" }).kind, "empty");
   assert.equal(
     classifyPageQuality({
+      title: "",
+      content: "## 工作表：Sheet1\n\n| 编号 | 名称 |\n| --- | --- |\n| 1 | 甲 |"
+    }).kind,
+    "ok"
+  );
+  assert.equal(
+    classifyPageQuality({
       title: "目录",
       content: [
         "[首页](https://example.com/)",

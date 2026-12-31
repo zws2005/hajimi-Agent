@@ -1,4 +1,10 @@
 import { spawn } from "node:child_process";
+import {
+  extractSpreadsheetText,
+  isSpreadsheetBytes,
+  isSpreadsheetContentType,
+  isSpreadsheetExtension
+} from "./spreadsheet";
 
 export const DEFAULT_HEADERS: Record<string, string> = {
   "User-Agent":
@@ -15,6 +21,8 @@ export interface FetchPageOptions {
   signal?: AbortSignal;
   /** Extract text from PDF responses with pdftotext when available. */
   allowPdf?: boolean;
+  /** Extract Markdown tables from Excel .xlsx/.xls responses. */
+  allowSpreadsheet?: boolean;
 }
 
 export interface FetchPageResult {
@@ -145,6 +153,34 @@ function extractPdfText(
   });
 }
 
+async function extractSpreadsheetPage(
+  bytes: Uint8Array,
+  status: number,
+  finalUrl: string,
+  signal?: AbortSignal
+): Promise<FetchPageResult> {
+  if (signal?.aborted) throw new Error("fetch cancelled");
+  try {
+    const text = extractSpreadsheetText(bytes);
+    if (!text.trim()) {
+      throw new Error("表格中没有可读取的数据");
+    }
+    return {
+      html: text,
+      status,
+      finalUrl,
+      contentType: "text/markdown; charset=utf-8"
+    };
+  } catch (error) {
+    throw new NonTextResponseError(
+      `目标返回表格文件，但解析失败：${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      "application/vnd.ms-excel"
+    );
+  }
+}
+
 async function extractPdfPage(
   bytes: Uint8Array,
   status: number,
@@ -242,15 +278,34 @@ export async function fetchPage(
       } else {
         const contentType = response.headers.get("content-type") ?? "";
         if (!isTextualContentType(contentType)) {
-          if (
+          const mayBePdf =
             options.allowPdf &&
             (isPdfContentType(contentType) ||
               !contentType ||
-              /octet-stream|binary/i.test(contentType))
-          ) {
+              /octet-stream|binary/i.test(contentType));
+          const mayBeSpreadsheet =
+            options.allowSpreadsheet &&
+            (isSpreadsheetContentType(contentType) ||
+              isSpreadsheetExtension(response.url || url) ||
+              !contentType ||
+              /octet-stream|binary/i.test(contentType));
+          if (mayBePdf || mayBeSpreadsheet) {
             const bytes = new Uint8Array(await response.arrayBuffer());
-            if (isPdfContentType(contentType) || isPdfBytes(bytes)) {
+            if (mayBePdf && (isPdfContentType(contentType) || isPdfBytes(bytes))) {
               return await extractPdfPage(
+                bytes,
+                response.status,
+                response.url || url,
+                options.signal
+              );
+            }
+            if (
+              mayBeSpreadsheet &&
+              (isSpreadsheetContentType(contentType) ||
+                isSpreadsheetExtension(response.url || url) ||
+                isSpreadsheetBytes(bytes))
+            ) {
+              return await extractSpreadsheetPage(
                 bytes,
                 response.status,
                 response.url || url,
@@ -267,6 +322,19 @@ export async function fetchPage(
         if (looksBinary(bytes)) {
           if (options.allowPdf && isPdfBytes(bytes)) {
             return await extractPdfPage(
+              bytes,
+              response.status,
+              response.url || url,
+              options.signal
+            );
+          }
+          if (
+            options.allowSpreadsheet &&
+            (isSpreadsheetContentType(contentType) ||
+              isSpreadsheetExtension(response.url || url) ||
+              isSpreadsheetBytes(bytes))
+          ) {
+            return await extractSpreadsheetPage(
               bytes,
               response.status,
               response.url || url,

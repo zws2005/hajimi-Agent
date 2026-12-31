@@ -44,6 +44,8 @@ const LOGIN_TITLE_PATTERN =
 const MARKDOWN_IMAGE_PATTERN = /!\[[^\]]*\]\([^)]*\)/g;
 const MARKDOWN_LINK_PATTERN = /\[[^\]]*\]\([^)]*\)/g;
 const URL_PATTERN = /https?:\/\/[^\s)\]]+/g;
+const MARKDOWN_TABLE_PATTERN =
+  /(?:^|\n)[ \t]*\|[^\n]*\|[ \t]*\n[ \t]*\|(?:[ \t]*:?-{2,}[ \t]*\|)+/;
 
 const OFFICIAL_HOST_PATTERNS: readonly RegExp[] = [
   /(?:^|\.)gov(?:\.[a-z]{2})?$/i,
@@ -291,6 +293,9 @@ export function classifyPageQuality(
   }
 
   const normalizedContent = rawContent.replace(/\r\n?/g, "\n").trim();
+  if (MARKDOWN_TABLE_PATTERN.test(normalizedContent)) {
+    return { kind: "ok", reason: "", retryable: false };
+  }
   const withoutLinks = stripLinksAndUrls(normalizedContent);
   const proseLetters = letterCount(withoutLinks);
   if (normalizedContent && isNavigationContent(normalizedContent, proseLetters)) {

@@ -1,5 +1,4 @@
 import { fetchPage } from "../../crawler/fetch";
-import { normalizeText } from "../../utils/normalize";
 import { parseWebPage } from "../../crawler/web-parser";
 import type {
   WebFetchOptions,
@@ -13,19 +12,40 @@ function boundedMaxChars(value: number | undefined): number {
   return Math.min(200_000, Math.max(1_000, Math.trunc(parsed)));
 }
 
+function normalizeMultilineText(value: string): string {
+  return value
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function sliceAtLineBoundary(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const cut = value.slice(0, maxChars);
+  const lastNewline = cut.lastIndexOf("\n");
+  return lastNewline > maxChars * 0.8 ? cut.slice(0, lastNewline) : cut;
+}
+
 /**
  * HTTP Provider backed by the existing fetchPage implementation.
  *
- * It supports HTML, JSON, plain text and PDF text extraction. Future providers
- * can add browser rendering, caching or proxy behavior without changing
- * WebFetchService.
+ * It supports HTML, JSON, plain text, PDF text and Excel spreadsheet table
+ * extraction. Future providers can add browser rendering, caching or proxy
+ * behavior without changing WebFetchService.
  */
 export class HttpWebFetchProvider implements WebFetchProvider {
   readonly name = "http";
 
   async fetch(url: string, options: WebFetchOptions = {}): Promise<WebFetchResult> {
     const maxChars = boundedMaxChars(options.maxChars);
-    const fetched = await fetchPage(url, { ...options, allowPdf: true });
+    const fetched = await fetchPage(url, {
+      ...options,
+      allowPdf: true,
+      allowSpreadsheet: true
+    });
     const contentType = fetched.contentType.toLowerCase();
     const isHtml =
       contentType.includes("text/html") ||
@@ -63,7 +83,7 @@ export class HttpWebFetchProvider implements WebFetchProvider {
       };
     }
 
-    const content = normalizeText(fetched.html);
+    const content = normalizeMultilineText(fetched.html);
     return {
       provider: this.name,
       requestedUrl: url,
@@ -75,7 +95,7 @@ export class HttpWebFetchProvider implements WebFetchProvider {
       author: "",
       publishedAt: "",
       language: "",
-      content: content.slice(0, maxChars),
+      content: sliceAtLineBoundary(content, maxChars),
       headings: [],
       links: [],
       images: [],
