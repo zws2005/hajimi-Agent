@@ -34,6 +34,8 @@ export interface AgentLoopOptions {
   maxContextChars?: number;
   /** Expose no tools to the model. */
   disableTools?: boolean;
+  /** After a successful web_search, require at least one successful web_fetch before accepting an answer. */
+  requireFetchAfterSearch?: boolean;
 }
 
 export interface AgentRunResult {
@@ -317,6 +319,7 @@ export class AgentLoop {
   private readonly maxTotalMs?: number;
   private readonly maxContextChars: number;
   private readonly disableTools: boolean;
+  private readonly requireFetchAfterSearch: boolean;
 
   constructor(options: AgentLoopOptions) {
     this.provider = options.provider;
@@ -353,6 +356,7 @@ export class AgentLoop {
       Math.round(options.maxContextChars ?? 0)
     );
     this.disableTools = options.disableTools ?? false;
+    this.requireFetchAfterSearch = options.requireFetchAfterSearch ?? false;
   }
 
   async run(
@@ -447,6 +451,9 @@ export class AgentLoop {
     }
     let stepsUsed = 0;
     let toolCallsUsed = 0;
+    let successfulSearches = 0;
+    let successfulFetches = 0;
+    let fetchReminderUsed = false;
     let stopReason = "已达到工具调用步数上限";
     const seenEvidenceUrls = new Set<string>();
     const seenEvidenceBlocks = new Set<string>();
@@ -555,6 +562,25 @@ export class AgentLoop {
             session.append({ type: "user/message", message: reminder });
             continue;
           }
+          if (
+            this.requireFetchAfterSearch &&
+            !fetchReminderUsed &&
+            successfulSearches > 0 &&
+            successfulFetches === 0 &&
+            step < this.maxSteps &&
+            !timeExpired() &&
+            toolCallsUsed < this.maxToolCalls
+          ) {
+            fetchReminderUsed = true;
+            const reminder: ChatMessage = {
+              role: "user",
+              content:
+                "你已经调用过 web_search，但还没有成功抓取任何原始页面。搜索摘要只能作为线索，不能单独作为结论依据；请从搜索结果中选择最相关的官方或一手链接，调用 web_fetch 打开原文核实关键事实后再作答。若所有链接都无法抓取，再说明未能核实并作答。"
+            };
+            messages.push(reminder);
+            session.append({ type: "user/message", message: reminder });
+            continue;
+          }
           if (!response.content.trim()) {
             stopReason = "模型返回空内容";
             break;
@@ -629,6 +655,10 @@ export class AgentLoop {
             ...(result.isError ? { toolError: true } : {})
           });
           await plugins.emit("after-tool", { call, result, turnId, step });
+          if (!result.isError && result.content.trim()) {
+            if (call.name === "web_search") successfulSearches += 1;
+            if (call.name === "web_fetch") successfulFetches += 1;
+          }
         }
         toolCallsUsed += response.toolCalls.length;
         if (signal.aborted) throw new Error("agent run cancelled");

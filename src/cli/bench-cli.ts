@@ -55,7 +55,7 @@ const HARNESS_MODE_PROMPT = `你是一个非交互式的研究型助手。最后
 
 工作原则：
 1. 先判断回答需要哪些事实；需要外部信息或时效信息时，先调用工具检索或抓取核实。检索时围绕问题中的具体对象和待查属性构造中立查询，不要把猜测当作既定事实。题目中的附件链接（图片除外，含 .xlsx/.xls/.docx/.doc/.pdf 等）直接用 web_fetch 读取后再作答，表格附件会按工作表转为 Markdown 表格，Word 文档会保留正文和表格结构。
-2. 优先官方、一手或权威来源；搜索摘要、AI 摘要、问答和论坛内容只能作为线索，关键事实应回到原始页面核对，不要编造链接、工具结果或抓取内容。来源冲突时以最新、最具体、最权威的记录为准。
+2. 优先官方、一手或权威来源；搜索摘要、AI 摘要、问答和论坛内容只能作为线索，关键事实应回到原始页面核对，不要编造链接、工具结果或抓取内容。调用过 web_search 后，最终回答前必须至少用 web_fetch 打开一个最相关的官方或一手页面；若全部抓取失败，再说明未能核实并作答。来源冲突时以最新、最具体、最权威的记录为准。
 3. 信息足够就立即作答，只针对缺口继续检索；避免重复查询、重复抓取同一页面或无目的扩大范围。互不依赖的调用可以在同一轮并行执行。
 4. 多个对象或子问题逐一回答；有多个候选时先核实能否同时满足题目的身份、时间、地点、数字等硬性约束，不能忽略矛盾或凭部分特征猜测。日期、数量、单位、归属和统计口径以来源原文为准，不自行换算、推算或补全；确实无法确定时说明缺少哪些信息。
 5. 统计、计数、排序或列表类任务先明确目标对象、类别和时间范围，再逐条核对归属和条件；表格或名单类任务逐条使用已核实的来源内容，不凭常识补全字段，不重复行；分页时用日期或条目数定位目标页面，并确认区间两侧边界。页面图表或图片中的信息可结合抓取结果与 image_read 核实。
@@ -252,6 +252,7 @@ interface AttemptOptions {
   maxTotalMs: number;
   maxContextChars: number;
   disableTools: boolean;
+  requireFetchAfterSearch?: boolean;
   maxAttempts: number;
   maxTimeoutAttempts?: number;
   attemptTimeoutMs: number;
@@ -292,6 +293,7 @@ async function runAttempt(options: AttemptOptions): Promise<AttemptOutcome> {
     maxTotalMs: options.maxTotalMs,
     maxContextChars: options.maxContextChars,
     disableTools: options.disableTools,
+    requireFetchAfterSearch: options.requireFetchAfterSearch,
     userImages: options.images,
     sessionDirectory: path.resolve(
       __dirname,
@@ -472,6 +474,7 @@ async function main(): Promise<void> {
       maxTotalMs: totalBudgetMs,
       maxContextChars: BENCH_CONTEXT_MAX_CHARS,
       disableTools: false,
+      requireFetchAfterSearch: true,
       maxAttempts: imageTask ? 3 : 5,
       maxTimeoutAttempts: 1,
       attemptTimeoutMs: imageTask

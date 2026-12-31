@@ -1460,3 +1460,128 @@ test("agent loop falls back to tool evidence when the summary is empty", async (
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("agent loop requires a successful web_fetch after web_search", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fetch-after-search-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "fetch-after-search",
+      async complete(request) {
+        requests.push(request);
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "search-1", name: "web_search", arguments: { query: "示例" } }]
+          };
+        }
+        if (calls === 2) return { content: "只基于搜索摘要的答案", toolCalls: [] };
+        if (calls === 3) {
+          const reminder = request.messages.at(-1);
+          assert.equal(reminder?.role, "user");
+          assert.ok(reminder?.content.includes("web_fetch"));
+          assert.ok(reminder?.content.includes("还没有成功抓取"));
+          return {
+            content: "",
+            toolCalls: [{ id: "fetch-1", name: "web_fetch", arguments: { url: "https://example.com" } }]
+          };
+        }
+        return { content: "核实后的答案", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry()
+      .register({
+        name: "web_search",
+        description: "search",
+        parameters: { type: "object", properties: { query: { type: "string" } } },
+        execute() {
+          return { results: [{ title: "示例", url: "https://example.com" }] };
+        }
+      })
+      .register({
+        name: "web_fetch",
+        description: "fetch",
+        parameters: { type: "object", properties: { url: { type: "string" } } },
+        execute() {
+          return { content: "原文事实" };
+        }
+      });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 6,
+      requireFetchAfterSearch: true,
+      sessionDirectory: directory
+    }).run("查找示例");
+
+    assert.equal(calls, 4);
+    assert.equal(result.output, "核实后的答案");
+    assert.ok(requests.some((request) =>
+      request.messages.some(
+        (message) => message.role === "user" && message.content.includes("还没有成功抓取")
+      )
+    ));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop does not repeat the fetch reminder after a failed web_fetch", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-fetch-failure-test-"));
+  try {
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "fetch-failure",
+      async complete() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "search-1", name: "web_search", arguments: { query: "示例" } }]
+          };
+        }
+        if (calls === 2) return { content: "摘要答案", toolCalls: [] };
+        if (calls === 3) {
+          return {
+            content: "",
+            toolCalls: [{ id: "fetch-1", name: "web_fetch", arguments: { url: "https://example.com" } }]
+          };
+        }
+        return { content: "抓取失败后的答案", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry()
+      .register({
+        name: "web_search",
+        description: "search",
+        parameters: { type: "object", properties: { query: { type: "string" } } },
+        execute() {
+          return { results: [{ title: "示例", url: "https://example.com" }] };
+        }
+      })
+      .register({
+        name: "web_fetch",
+        description: "fetch",
+        parameters: { type: "object", properties: { url: { type: "string" } } },
+        execute() {
+          throw new Error("blocked");
+        }
+      });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 6,
+      requireFetchAfterSearch: true,
+      sessionDirectory: directory
+    }).run("查找示例");
+
+    assert.equal(calls, 4);
+    assert.equal(result.output, "抓取失败后的答案");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
