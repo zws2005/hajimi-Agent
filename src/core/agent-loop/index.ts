@@ -555,6 +555,10 @@ export class AgentLoop {
             session.append({ type: "user/message", message: reminder });
             continue;
           }
+          if (!response.content.trim()) {
+            stopReason = "模型返回空内容";
+            break;
+          }
           session.append({
             type: "turn/end",
             turnId,
@@ -700,10 +704,9 @@ export class AgentLoop {
       if (summaryResponse) {
         accumulateUsage(summaryResponse);
       }
-      const summary = summaryResponse
-        ? summaryResponse.content.trim()
-          ? summaryResponse.content
-          : `${stopReason}，未能生成最终总结。`
+      const summaryText = summaryResponse?.content.trim();
+      const summary = summaryText
+        ? summaryResponse!.content
         : buildFallbackOutput(messages, turnMessageStart, stopReason);
       const assistant: ChatMessage = { role: "assistant", content: summary };
       messages.push(assistant);

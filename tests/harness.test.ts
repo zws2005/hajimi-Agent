@@ -1374,3 +1374,89 @@ test("agent loop retries a failed summary with focused tool excerpts", async () 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("agent loop retries when the model returns an empty final answer", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-empty-final-test-"));
+  try {
+    const requests: LlmRequest[] = [];
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "empty-final",
+      async complete(request) {
+        requests.push(request);
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
+          };
+        }
+        if (calls === 2) return { content: "", toolCalls: [] };
+        return { content: "最终总结", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      sessionDirectory: directory
+    }).run("use the tool");
+
+    assert.equal(calls, 3);
+    assert.equal(requests[2]?.tools.length, 0);
+    assert.equal(result.output, "最终总结");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("agent loop falls back to tool evidence when the summary is empty", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "dsh-agent-empty-summary-test-"));
+  try {
+    let calls = 0;
+    const provider: LlmProvider = {
+      name: "empty-summary",
+      async complete() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: "",
+            toolCalls: [{ id: "call-1", name: "echo", arguments: { text: "hello" } }]
+          };
+        }
+        if (calls === 2) return { content: "", toolCalls: [] };
+        return { content: "", toolCalls: [] };
+      }
+    };
+    const tools = new ToolRegistry().register({
+      name: "echo",
+      description: "echo input",
+      parameters: { type: "object", properties: { text: { type: "string" } } },
+      execute(args) {
+        return { echoed: args.text };
+      }
+    });
+
+    const result = await new AgentLoop({
+      provider,
+      tools,
+      maxSteps: 4,
+      sessionDirectory: directory
+    }).run("use the tool");
+
+    assert.equal(calls, 3);
+    assert.ok(result.output.includes("hello"));
+    assert.ok(!result.output.includes("未能生成最终总结"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
