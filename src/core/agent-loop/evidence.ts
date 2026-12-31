@@ -72,6 +72,34 @@ function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+function isMarkdownTableBlock(text: string): boolean {
+  const lines = text.trim().split(/\r?\n/).map((line) => line.trim());
+  if (lines.length < 2) return false;
+  if (!lines[0]!.startsWith("|") || !lines[0]!.endsWith("|")) return false;
+  return (
+    lines[1]!.includes("-") &&
+    /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(lines[1]!)
+  );
+}
+
+function truncateBlock(text: string, available: number): string {
+  if (!isMarkdownTableBlock(text)) return text.slice(0, available);
+  const lines = text.split("\n");
+  if (lines.length <= 2) return text.slice(0, available);
+  const suffix = "\n[表格行过多，已截断]";
+  const kept = lines.slice(0, 2);
+  let used = kept.join("\n").length;
+  for (const line of lines.slice(2)) {
+    if (used + line.length + 1 + suffix.length > available) break;
+    kept.push(line);
+    used += line.length + 1;
+  }
+  if (kept.length === 2) {
+    return `${kept.join("\n").slice(0, Math.max(0, available - suffix.length))}${suffix}`;
+  }
+  return `${kept.join("\n")}${suffix}`;
+}
+
 function normalizeBlockKey(text: string): string {
   return text
     .toLowerCase()
@@ -153,6 +181,10 @@ function splitIntoBlocks(text: string): string[] {
   for (const paragraph of normalized.split(/\n\s*\n+/)) {
     const trimmed = paragraph.trim();
     if (!trimmed) continue;
+    if (isMarkdownTableBlock(trimmed)) {
+      blocks.push(trimmed);
+      continue;
+    }
     const lines = trimmed
       .split("\n")
       .map((line) => normalizeWhitespace(line))
@@ -239,7 +271,7 @@ function condenseText(
       chosen.push({ index: block.index, text: block.text });
       used += separator + block.text.length;
     } else if (chosen.length === 0) {
-      chosen.push({ index: block.index, text: block.text.slice(0, available) });
+      chosen.push({ index: block.index, text: truncateBlock(block.text, available) });
       used += available;
     }
   }

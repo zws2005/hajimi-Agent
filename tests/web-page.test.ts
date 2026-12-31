@@ -65,6 +65,32 @@ test("parses metadata, readable content, links and images from a generic page", 
   assert.equal(page.extractor, "generic");
 });
 
+test("preserves HTML table rows, repeated cells and spans as markdown", () => {
+  const page = parseWebPage(
+    `<!doctype html><html><body><article>
+      <h1>招聘岗位表</h1>
+      <table>
+        <thead><tr><th>招聘单位</th><th>招聘岗位</th><th>招聘人数</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="2">甲法院</td><td>法官助理</td><td>2</td></tr>
+          <tr><td>书记员</td><td>2</td></tr>
+          <tr><td>乙法院</td><td colspan="2">不限</td></tr>
+        </tbody>
+      </table>
+      <p>备注：以上为部分岗位。</p>
+    </article></body></html>`,
+    "https://example.com/table"
+  );
+
+  assert.match(page.content, /\| 招聘单位 \| 招聘岗位 \| 招聘人数 \|/);
+  assert.match(page.content, /\| --- \| --- \| --- \|/);
+  assert.match(page.content, /\| 甲法院 \| 法官助理 \| 2 \|/);
+  assert.match(page.content, /\| 甲法院 \| 书记员 \| 2 \|/);
+  assert.match(page.content, /\| 乙法院 \| 不限 \|  \|/);
+  assert.equal(page.content.match(/\| 2 \|/g)?.length, 2);
+  assert.match(page.content, /备注：以上为部分岗位/);
+});
+
 test("strips non-semantic site chrome and extracts pagination links", () => {
   const page = parseWebPage(
     `<!doctype html><html><body>

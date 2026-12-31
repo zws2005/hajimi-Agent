@@ -12,6 +12,8 @@ const MAX_CONTENT_CHARS = 120_000;
 const MAX_HEADINGS = 120;
 const MAX_LINKS = 300;
 const MAX_IMAGES = 120;
+const MAX_TABLES = 30;
+const MAX_TABLE_CHARS = 60_000;
 
 export interface WebPageProfile {
   id: string;
@@ -108,6 +110,146 @@ function absoluteUrl(value: string, baseUrl: string): string {
   }
 }
 
+function extractNodeText(
+  $: cheerio.CheerioAPI,
+  node: cheerio.Cheerio<cheerio.Element>
+): string {
+  let text = normalizeText(node.text());
+  if (!/(?:\.{2,}|…)/.test(text)) return text;
+  let expanded = false;
+  node.find("a[title], [title]").each((_, titled) => {
+    if (expanded) return;
+    const fullTitle = normalizeText($(titled).attr("title"));
+    const shortText = normalizeText($(titled).text());
+    if (!fullTitle || fullTitle === shortText) return;
+    if (shortText && text.includes(shortText)) {
+      text = normalizeText(text.replace(shortText, fullTitle));
+      expanded = true;
+      return;
+    }
+    const prefix = shortText.replace(/(?:\.{2,}|…)+\s*$/, "");
+    const start = prefix ? text.indexOf(prefix) : -1;
+    if (start >= 0) {
+      let end = start + prefix.length;
+      while (end < text.length && /[.…]/.test(text[end]!)) end += 1;
+      text = normalizeText(text.slice(0, start) + fullTitle + text.slice(end));
+      expanded = true;
+    }
+  });
+  return text;
+}
+
+function spanValue(raw: string | undefined, max: number): number {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 1;
+  return Math.min(parsed, max);
+}
+
+function escapeTableCell(text: string): string {
+  return text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+}
+
+function extractTableMarkdown(
+  $: cheerio.CheerioAPI,
+  $table: cheerio.Cheerio<cheerio.Element>
+): string {
+  if ($table.find("table").length > 0) return "";
+  const owner = $table[0];
+  const rows = $table
+    .find("tr")
+    .toArray()
+    .filter((element) => {
+      const closest = $(element).closest("table");
+      return closest.length > 0 && closest[0] === owner;
+    });
+  if (rows.length < 2) return "";
+  const grid: string[][] = [];
+  const hasHeaderCell = rows.some(
+    (row) => $(row).children("th").length > 0
+  );
+  let cellChars = 0;
+  let cellCount = 0;
+  let maxColumns = 0;
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    grid[rowIndex] ??= [];
+    let column = 0;
+    for (const cell of $(rows[rowIndex]!).children("td, th").toArray()) {
+      while (grid[rowIndex]![column] !== undefined) column += 1;
+      const $cell = $(cell);
+      const text = escapeTableCell(extractNodeText($, $cell));
+      cellChars += text.length;
+      cellCount += 1;
+      const rowSpan = spanValue($cell.attr("rowspan"), 200);
+      const colSpan = spanValue($cell.attr("colspan"), 50);
+      for (let dr = 0; dr < rowSpan; dr += 1) {
+        grid[rowIndex + dr] ??= [];
+        for (let dc = 0; dc < colSpan; dc += 1) {
+          const targetColumn = column + dc;
+          grid[rowIndex + dr]![targetColumn] ??=
+            dc === 0 ? text : "";
+        }
+      }
+      column += colSpan;
+      maxColumns = Math.max(maxColumns, column);
+    }
+  }
+  const matrix = grid
+    .map((row) => {
+      const width = Math.max(row.length, maxColumns);
+      return Array.from({ length: width }, (_, index) => row[index] ?? "");
+    })
+    .filter((row) => row.some((cell) => cell.length > 0));
+  if (matrix.length < 2 || maxColumns < 2) return "";
+  if (!hasHeaderCell && cellCount > 0 && cellChars / cellCount > 800) {
+    return "";
+  }
+  const formatRow = (row: readonly string[]): string =>
+    `| ${row.join(" | ")} |`;
+  const lines = [
+    formatRow(matrix[0]!),
+    `| ${Array.from({ length: matrix[0]!.length }, () => "---").join(" | ")} |`
+  ];
+  for (const row of matrix.slice(1)) {
+    lines.push(formatRow(row));
+  }
+  const markdown = lines.join("\n");
+  if (markdown.length <= MAX_TABLE_CHARS) return markdown;
+  const kept: string[] = lines.slice(0, 2);
+  let used = kept.join("\n").length;
+  let omitted = 0;
+  for (const line of lines.slice(2)) {
+    if (used + line.length + 1 > MAX_TABLE_CHARS - 60) {
+      omitted += 1;
+      continue;
+    }
+    kept.push(line);
+    used += line.length + 1;
+  }
+  if (omitted > 0) {
+    kept.push(`\n[表格过长，另有 ${omitted} 行未显示]`);
+  }
+  return kept.join("\n");
+}
+
+function replaceTablesWithMarkdown(
+  $: cheerio.CheerioAPI,
+  root: cheerio.Cheerio<cheerio.AnyNode>
+): Map<string, string> {
+  const tables = new Map<string, string>();
+  let index = 0;
+  root.find("table").each((_, element) => {
+    if (tables.size >= MAX_TABLES) return;
+    const $table = $(element);
+    const markdown = extractTableMarkdown($, $table);
+    if (!markdown) return;
+    const key = `table-${index}`;
+    index += 1;
+    tables.set(key, markdown);
+    $table.replaceWith(`<div data-hajimi-table="${key}"></div>`);
+  });
+  return tables;
+}
+
 function extractContent(
   $: cheerio.CheerioAPI,
   profile: WebPageProfile
@@ -157,37 +299,24 @@ function extractContent(
     }
   });
 
+  const tableMarkdown = replaceTablesWithMarkdown($, root);
   const blocks: string[] = [];
   const seen = new Set<string>();
-  root.find("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, td, th").each((_, element) => {
-    const node = $(element);
-    let text = normalizeText(node.text());
-    if (/(?:\.{2,}|…)/.test(text)) {
-      let expanded = false;
-      node.find("a[title], [title]").each((__, titled) => {
-        if (expanded) return;
-        const fullTitle = normalizeText($(titled).attr("title"));
-        const shortText = normalizeText($(titled).text());
-        if (!fullTitle || fullTitle === shortText) return;
-        if (shortText && text.includes(shortText)) {
-          text = normalizeText(text.replace(shortText, fullTitle));
-          expanded = true;
-          return;
-        }
-        const prefix = shortText.replace(/(?:\.{2,}|…)+\s*$/, "");
-        const start = prefix ? text.indexOf(prefix) : -1;
-        if (start >= 0) {
-          let end = start + prefix.length;
-          while (end < text.length && /[.…]/.test(text[end]!)) end += 1;
-          text = normalizeText(text.slice(0, start) + fullTitle + text.slice(end));
-          expanded = true;
-        }
-      });
-    }
-    if (text.length < 2 || seen.has(text)) return;
-    seen.add(text);
-    blocks.push(text);
-  });
+  root
+    .find("h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, td, th, [data-hajimi-table]")
+    .each((_, element) => {
+      const node = $(element);
+      const tableKey = node.attr("data-hajimi-table");
+      if (tableKey) {
+        const markdown = tableMarkdown.get(tableKey);
+        if (markdown) blocks.push(markdown);
+        return;
+      }
+      const text = extractNodeText($, node);
+      if (text.length < 2 || seen.has(text)) return;
+      seen.add(text);
+      blocks.push(text);
+    });
 
   let content = blocks.join("\n\n");
   if (!content) {

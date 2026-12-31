@@ -154,6 +154,43 @@ test("fetch evidence deduplicates repeated paragraphs within budget", () => {
   assert.equal(parsed.deduplicatedBlocks, 1);
 });
 
+test("fetch evidence keeps long markdown tables intact instead of filtering rows", () => {
+  const rows = Array.from(
+    { length: 120 },
+    (_, index) =>
+      `| 第${index + 1}号博物馆 | 北京市示例路${index + 1}号 | 免费 |`
+  );
+  const table = [
+    "| 博物馆名称 | 地址 | 开放时间 |",
+    "| --- | --- | --- |",
+    ...rows
+  ].join("\n");
+  const filler = Array.from(
+    { length: 30 },
+    (_, index) => `Unrelated sidebar paragraph ${index}: ${"filler ".repeat(20)}`
+  ).join("\n\n");
+  const result = toolResult("web_fetch", {
+    title: "北京免费博物馆名单",
+    url: "https://example.com/museums",
+    content: `${table}\n\n${filler}`,
+    images: [],
+    truncated: false
+  });
+  const condensed = condenseToolResult(result, {
+    task: "列出北京免费博物馆名单"
+  });
+  const parsed = JSON.parse(condensed.content) as {
+    content: string;
+    excerpted?: boolean;
+  };
+  assert.equal(parsed.excerpted, true);
+  assert.ok(parsed.content.length <= 8_000);
+  assert.match(parsed.content, /\| 博物馆名称 \| 地址 \| 开放时间 \|/);
+  assert.match(parsed.content, /\| --- \| --- \| --- \|/);
+  assert.match(parsed.content, /\| 第1号博物馆 \| 北京市示例路1号 \| 免费 \|/);
+  assert.match(parsed.content, /\| 第120号博物馆 \| 北京市示例路120号 \| 免费 \|/);
+});
+
 test("non-search and non-fetch tool results are left unchanged", () => {
   const plainResult = {
     callId: "call-1",

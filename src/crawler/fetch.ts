@@ -97,7 +97,7 @@ function extractPdfText(
       reject(new Error("fetch cancelled"));
       return;
     }
-    const child = spawn("pdftotext", ["-", "-"], {
+    const child = spawn("pdftotext", ["-layout", "-", "-"], {
       stdio: ["pipe", "pipe", "ignore"]
     });
     const chunks: Buffer[] = [];
