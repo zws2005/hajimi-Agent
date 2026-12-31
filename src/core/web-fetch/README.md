@@ -37,9 +37,11 @@ SERPER_FETCH_ENDPOINT=https://scrape.serper.dev
 ```
 
 `http` 后端沿用项目的 `fetchPage`，支持 HTML、JSON、纯文本、PDF 文本提取
-（通过本机 `pdftotext`，扫描件等无文本 PDF 会返回明确错误）以及 `.xlsx`/`.xls`
+（通过本机 `pdftotext`，扫描件等无文本 PDF 会返回明确错误）、`.xlsx`/`.xls`
 表格附件解析（通过 SheetJS 读取各工作表，转为按工作表分节的 Markdown 表格，
-支持多工作表、合并单元格展开和格式化后的单元格文本），并返回页面
+支持多工作表、合并单元格展开和格式化后的单元格文本）以及 `.docx`/`.doc`
+Word 文档解析（新版 `.docx` 通过 mammoth 转为保留标题和表格结构的 HTML，
+旧版 `.doc` 通过 word-extractor 提取正文），并返回页面
 `links` 与 `images`（最多各 50 条）。Tavily、DeepSeek、Firecrawl 和
 Serper 后端返回 Markdown；Tavily 会请求并映射图片链接，Serper 会按需请求
 并映射图片与链接，DeepSeek 与 Firecrawl 当前不返回图片。`browser` 后端

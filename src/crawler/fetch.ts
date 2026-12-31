@@ -5,6 +5,12 @@ import {
   isSpreadsheetContentType,
   isSpreadsheetExtension
 } from "./spreadsheet";
+import {
+  extractWordText,
+  isWordBytes,
+  isWordContentType,
+  isWordExtension
+} from "./word";
 
 export const DEFAULT_HEADERS: Record<string, string> = {
   "User-Agent":
@@ -23,6 +29,8 @@ export interface FetchPageOptions {
   allowPdf?: boolean;
   /** Extract Markdown tables from Excel .xlsx/.xls responses. */
   allowSpreadsheet?: boolean;
+  /** Extract text from Word .docx/.doc responses. */
+  allowWord?: boolean;
 }
 
 export interface FetchPageResult {
@@ -212,6 +220,76 @@ async function extractPdfPage(
   );
 }
 
+async function extractWordPage(
+  bytes: Uint8Array,
+  status: number,
+  finalUrl: string,
+  signal?: AbortSignal
+): Promise<FetchPageResult> {
+  if (signal?.aborted) throw new Error("fetch cancelled");
+  try {
+    const { text, contentType } = await extractWordText(bytes);
+    return {
+      html: text,
+      status,
+      finalUrl,
+      contentType
+    };
+  } catch (error) {
+    throw new NonTextResponseError(
+      `目标返回 Word 文档，但解析失败：${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      "application/msword"
+    );
+  }
+}
+
+async function extractOfficePage(
+  bytes: Uint8Array,
+  status: number,
+  finalUrl: string,
+  contentType: string,
+  options: FetchPageOptions
+): Promise<FetchPageResult | undefined> {
+  const explicitSpreadsheet =
+    isSpreadsheetContentType(contentType) || isSpreadsheetExtension(finalUrl);
+  const explicitWord =
+    isWordContentType(contentType) || isWordExtension(finalUrl);
+  if (options.allowSpreadsheet && explicitSpreadsheet) {
+    return await extractSpreadsheetPage(
+      bytes,
+      status,
+      finalUrl,
+      options.signal
+    );
+  }
+  if (options.allowWord && explicitWord) {
+    return await extractWordPage(bytes, status, finalUrl, options.signal);
+  }
+  if (options.allowSpreadsheet && isSpreadsheetBytes(bytes)) {
+    try {
+      return await extractSpreadsheetPage(
+        bytes,
+        status,
+        finalUrl,
+        options.signal
+      );
+    } catch (spreadsheetError) {
+      if (!options.allowWord || !isWordBytes(bytes)) throw spreadsheetError;
+      try {
+        return await extractWordPage(bytes, status, finalUrl, options.signal);
+      } catch {
+        throw spreadsheetError;
+      }
+    }
+  }
+  if (options.allowWord && isWordBytes(bytes)) {
+    return await extractWordPage(bytes, status, finalUrl, options.signal);
+  }
+  return undefined;
+}
+
 function charsetFromContentType(contentType: string): string {
   return /charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1] ?? "";
 }
@@ -277,40 +355,40 @@ export async function fetchPage(
         lastError = error;
       } else {
         const contentType = response.headers.get("content-type") ?? "";
+        const finalUrl = response.url || url;
         if (!isTextualContentType(contentType)) {
           const mayBePdf =
             options.allowPdf &&
             (isPdfContentType(contentType) ||
               !contentType ||
               /octet-stream|binary/i.test(contentType));
-          const mayBeSpreadsheet =
-            options.allowSpreadsheet &&
+          const mayBeOffice =
+            (options.allowSpreadsheet || options.allowWord) &&
             (isSpreadsheetContentType(contentType) ||
-              isSpreadsheetExtension(response.url || url) ||
+              isWordContentType(contentType) ||
+              isSpreadsheetExtension(finalUrl) ||
+              isWordExtension(finalUrl) ||
               !contentType ||
               /octet-stream|binary/i.test(contentType));
-          if (mayBePdf || mayBeSpreadsheet) {
+          if (mayBePdf || mayBeOffice) {
             const bytes = new Uint8Array(await response.arrayBuffer());
             if (mayBePdf && (isPdfContentType(contentType) || isPdfBytes(bytes))) {
               return await extractPdfPage(
                 bytes,
                 response.status,
-                response.url || url,
+                finalUrl,
                 options.signal
               );
             }
-            if (
-              mayBeSpreadsheet &&
-              (isSpreadsheetContentType(contentType) ||
-                isSpreadsheetExtension(response.url || url) ||
-                isSpreadsheetBytes(bytes))
-            ) {
-              return await extractSpreadsheetPage(
+            if (mayBeOffice) {
+              const officePage = await extractOfficePage(
                 bytes,
                 response.status,
-                response.url || url,
-                options.signal
+                finalUrl,
+                contentType,
+                options
               );
+              if (officePage) return officePage;
             }
           }
           throw new NonTextResponseError(
@@ -324,22 +402,19 @@ export async function fetchPage(
             return await extractPdfPage(
               bytes,
               response.status,
-              response.url || url,
+              finalUrl,
               options.signal
             );
           }
-          if (
-            options.allowSpreadsheet &&
-            (isSpreadsheetContentType(contentType) ||
-              isSpreadsheetExtension(response.url || url) ||
-              isSpreadsheetBytes(bytes))
-          ) {
-            return await extractSpreadsheetPage(
+          if (options.allowSpreadsheet || options.allowWord) {
+            const officePage = await extractOfficePage(
               bytes,
               response.status,
-              response.url || url,
-              options.signal
+              finalUrl,
+              contentType,
+              options
             );
+            if (officePage) return officePage;
           }
           throw new NonTextResponseError(
             `目标返回二进制内容（${contentType || "未知类型"}），不是可解析的网页文本；请改用 web_fetch 读取正文，或提供 HTML 页面链接`,

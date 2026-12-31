@@ -32,8 +32,8 @@ function sliceAtLineBoundary(value: string, maxChars: number): string {
 /**
  * HTTP Provider backed by the existing fetchPage implementation.
  *
- * It supports HTML, JSON, plain text, PDF text and Excel spreadsheet table
- * extraction. Future providers can add browser rendering, caching or proxy
+ * It supports HTML, JSON, plain text, PDF text, Excel spreadsheet tables and
+ * Word documents. Future providers can add browser rendering, caching or proxy
  * behavior without changing WebFetchService.
  */
 export class HttpWebFetchProvider implements WebFetchProvider {
@@ -44,7 +44,8 @@ export class HttpWebFetchProvider implements WebFetchProvider {
     const fetched = await fetchPage(url, {
       ...options,
       allowPdf: true,
-      allowSpreadsheet: true
+      allowSpreadsheet: true,
+      allowWord: true
     });
     const contentType = fetched.contentType.toLowerCase();
     const isHtml =

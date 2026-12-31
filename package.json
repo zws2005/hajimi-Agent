@@ -28,12 +28,15 @@
   },
   "dependencies": {
     "cheerio": "1.0.0-rc.12",
+    "mammoth": "^1.13.1",
     "playwright-core": "1.49.1",
     "undici": "6.29.2",
+    "word-extractor": "^1.0.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@types/node": "^18.19.130",
+    "jszip": "^3.10.2",
     "typescript": "^5.9.3"
   },
   "main": "dist/src/app/index.js",
